@@ -1,2 +1,82 @@
-# Fixcare_app
-My app
+# FixCare POS — Native Android App (WebView ഇല്ല)
+
+Second-hand mobile sales + repair service-ന് വേണ്ടിയുള്ള **100% native** Android app.
+ഇതിൽ **WebView ഇല്ല** — പൂർണ്ണം Java + Android native widgets (SQLite storage).
+ഒരു സാധാരണ Android app പോലെ ഫോണിൽ ഇൻസ്റ്റാൾ ചെയ്യാം (സ്വന്തം ഐക്കൺ, fullscreen).
+
+## App-ൽ ഉള്ളത്
+- 🛒 Mobile / accessory **sale** (profit സഹിതം)
+- 🔧 Phone **repair job** (parts cost + service charge, Pending/Delivered toggle)
+- 📦 **Stock** (mobile, accessory, spare part) — delete സഹിതം
+- 💸 **Expense** ട്രാക്കിംഗ്
+- 📈 **Reports** — Today / Week / Month / All profit
+- 📒 **കണക്ക് Book** — personal accounts: എനിക്ക് കിട്ടാനുള്ളത് / ഞാൻ കൊടുക്കാനുള്ളത് (settle & delete സഹിതം)
+- ⚙ Shop name / phone / address settings
+- 🗑 Clear all data
+- 💾 **Backup / Restore** — ഫോൺ മാറ്റുമ്പോൾ ഡാറ്റ കൈമാറാൻ
+- 📷 **Scan** — barcode / IMEI ക്യാമറ കൊണ്ട് scan ചെയ്ത് ഫീൽഡിലേക്ക് ചേർക്കാം (Google ML Kit)
+- ഡാറ്റ ഫോണിൽ തന്നെ (SQLite, offline)
+
+---
+
+## ⚠️ APK build ചെയ്യാൻ — Android Studio ഇല്ലാതെ (GitHub Actions)
+
+നിങ്ങൾക്ക് Android Studio ഇല്ലാത്തതിനാൽ, APK ബിൽഡ് ചെയ്യാൻ ഏറ്റവും എളുപ്പമുള്ള വഴി
+**GitHub Actions** (സൗജന്യം, വെറും ഒരു ബ്രൗസർ മതി):
+
+1. **github.com**-ൽ ഒരു സൗജന്യ account ഉണ്ടാക്കുക.
+2. പുതിയ ഒരു repository ഉണ്ടാക്കുക (Private ആകാം).
+3. ഈ `FixCareNative` ഫോൾഡറിലെ എല്ലാ ഫയലുകളും ആ repository-യിലേക്ക് upload ചെയ്യുക
+   (GitHub-ൻ്റെ "Add file → Upload files" വഴി — `.github` ഫോൾഡറും ഉൾപ്പെടെ).
+4. Upload കഴിഞ്ഞാൽ **Actions** ടാബിൽ "Build FixCare APK" തനിയെ ഓടും.
+   (ഓടിയില്ലെങ്കിൽ: Actions → Build FixCare APK → "Run workflow" അമർത്തുക.)
+5. Build പൂർത്തിയായാൽ ആ run-ന്റെ താഴെ **Artifacts**-ൽ നിന്ന്
+   **FixCare-debug-apk** ഡൗൺലോഡ് ചെയ്യുക → അതിലെ `app-debug.apk` ഫോണിൽ install ചെയ്യുക.
+   (ഫോൺ: Settings → "Install unknown apps" അനുവദിക്കുക.)
+
+> ഇതിന് ആവശ്യം: ഒരു ബ്രൗസർ + സൗജന്യ GitHub account മാത്രം. Android Studio വേണ്ട.
+
+## (ബദൽ) Android Studio ഉള്ള ആർക്കെങ്കിലും
+Android Studio → Open → ഈ ഫോൾഡർ → **Build → Build APK(s)**.
+
+## 💾 ഫോൺ മാറ്റുമ്പോൾ ഡാറ്റ കൈമാറാൻ (Backup / Restore)
+
+പുതിയ ആപ്പിൽ **More → Backup & Restore** എന്നിടത്ത് രണ്ടു ബട്ടൺ ഉണ്ട്:
+
+1. **Backup (Export)** അമർത്തുക → ഫോൺ സേവ് ചെയ്യാൻ സ്ഥലം ചോദിക്കും.
+   **Google Drive** തിരഞ്ഞെടുത്താൽ ബാക്കപ്പ് Drive-ൽ സേവ് ആകും (അല്ലെങ്കിൽ WhatsApp-ൽ സ്വയം അയക്കാം).
+   ഫയൽ പേര്: `FixCare-backup-2025-01-01.db` പോലെ.
+2. പുതിയ ഫോണിൽ ആപ്പ് install ചെയ്ത് അതേ ഫയൽ Drive / WhatsApp-ൽ നിന്ന് തുറക്കുക.
+3. **More → Backup & Restore → Restore (Import)** അമർത്തി ആ ഫയൽ തിരഞ്ഞെടുക്കുക.
+   "Restore this backup?" എന്നു ചോദിക്കും → **Yes**.
+4. ഇപ്പോൾ പഴയ ഫോണിലെ എല്ലാ sale, repair, stock, expense, കണക്ക് Book, settings-ഉം പുതിയ ഫോണിൽ വന്നു കഴിഞ്ഞു ✅
+
+> കുറിപ്പ്: പഴയ ഫോണിലെ ഡാറ്റ മാറ്റിച്ചേർക്കില്ല — അത് പുതിയ ഫോണിലേക്ക് മാത്രം പകർത്തും.
+
+## 📒 കണക്ക് Book (personal accounts)
+
+വ്യക്തിപരമായ കണക്കുകൾ (ഷോപ്പ് sale/repair-ൽ നിന്ന് വേറെയായി) സൂക്ഷിക്കാൻ താഴെ **📒 Book** ടാബ് ഉണ്ട്:
+
+- **കിട്ടാനുള്ളത് (To Receive)** — ആരിൽ നിന്ന് പണം കിട്ടാനുണ്ടോ (ഉദാ: കടം കൊടുത്തത്).
+- **കൊടുക്കാനുള്ളത് (To Give)** — ആർക്ക് പണം കൊടുക്കാനുണ്ടോ (ഉദാ: കടം വാങ്ങിയത്).
+- ഓരോ കണക്കിലും: **പേര്, തുക, phone, കുറിപ്പ്, തീയതി**.
+- മുകളിൽ **ആകെ കിട്ടാനുള്ളത്**, **ആകെ കൊടുക്കാനുള്ളത്**, **Net Balance** കാണാം.
+- **✓** അമർത്തിയാൽ ആ കണക്ക് "paid" ആകും (വരി strikethrough, total-ൽ നിന്ന് ഒഴിവാകും). **↺** അമർത്തിയാൽ തിരികെ.
+- 🗑 അമർത്തി delete ചെയ്യാം. **All / കിട്ടാനുള്ളത് / കൊടുക്കാനുള്ളത്** എന്നു filter ചെയ്യാം.
+- ഇതും Backup-ൽ ഉൾപ്പെടും — ഫോൺ മാറ്റുമ്പോൾ കണക്ക് Book-ഉം കൈമാറും.
+
+## 🔍 Google Lens / Product Scan
+
+**Google Lens** വേറെ ഒരു ആപ്പ് ആണ്. Google, മറ്റു ആപ്പുകൾക്ക് അതിന്റെ scan-result കിട്ടാൻ ഒരു public API നൽകുന്നില്ല.
+അതിനാൽ Lens-ന്റെ scan ഫലം ഈ ആപ്പിലേക്ക് നേരിട്ട് കൊണ്ടുവരാൻ സാധിക്കില്ല.
+
+പകരം, ഈ ആപ്പിൽ **Google ML Kit** (Google-ന്റെ തന്നെ on-device ML) ഉപയോഗിച്ച് **barcode / IMEI scan** ചെയ്യാം:
+- **Sale / Stock / Repair** ഫോമിൽ IMEI ഫീൽഡിനു താഴെ **📷 Scan Barcode / IMEI** ബട്ടൺ ഉണ്ട്.
+- അമർത്തിയാൽ ക്യാമറ തുറക്കും → ബാർകോഡ് / QR / IMEI സ്റ്റിക്കർ ഫോട്ടോ എടുക്കുക.
+- സ്വയം scan ചെയ്ത് ഫീൽഡിൽ നിറയും. ഇന്റർനെറ്റ് വേണ്ട (on-device).
+- **More → Google Lens** ബട്ടൺ ഉപയോഗിച്ച് പ്രത്യേകം Lens ആപ്പും തുറക്കാം.
+
+## ശ്രദ്ധിക്കുക
+- Package name: `com.fixcare.pos` (വേണമെങ്കിൽ `app/build.gradle`-ൽ മാറ്റാം).
+- minSdk 21 (Android 5.0+), targetSdk 34.
+- ഡാറ്റ ഫോണിൽ തന്നെ (SQLite, offline). Backup / Restore വഴി ഫോൺ മാറ്റുമ്പോൾ ഡാറ്റ കൈമാറാം.
