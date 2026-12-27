@@ -23,7 +23,7 @@ final class AiContextBuilder {
                     JSONObject row = new JSONObject();
                     for (int i = 0; i < cursor.getColumnCount(); i++) {
                         String column = cursor.getColumnName(i);
-                        if ("photo".equals(column)) continue;
+                        if ("photo".equals(column) || "secretRef".equals(column)) continue;
                         switch (cursor.getType(i)) {
                             case Cursor.FIELD_TYPE_INTEGER:
                                 row.put(column, cursor.getLong(i));

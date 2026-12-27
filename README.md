@@ -8,7 +8,11 @@ Second-hand mobile sales + repair service-ന് വേണ്ടിയുള്�
 - 🛒 Mobile / accessory **sale** (profit സഹിതം)
 - 🧾 Sale, Repair screens-ൽ വേർതിരിച്ച **New** / **List** sections; പഴയ sale അല്ലെങ്കിൽ repair edit ചെയ്ത് വീണ്ടും save ചെയ്യാം.
 - 🔄 Stock-ൽ നിന്ന് sale item തിരഞ്ഞെടുക്കാം — വിൽപ്പന വിജയിച്ചാൽ quantity സ്വയം കുറയും; manual items-ഉം ചേർക്കാം.
-- 🔧 Phone **repair job** (parts cost + service charge, Pending/Delivered toggle)
+- 🔧 Phone **repair job** (parts cost + service charge, Pending/Delivered/Cancelled)
+- 🧰 Repair intake: select common issues, enter extra complaint notes, and record each microphone, earpiece, speaker, camera, charging, display, touch, button, and Wi-Fi check as Working / Not working / Not checked.
+- 📷 Attach multiple repair-condition photos from camera or gallery; remove unwanted photos before saving. Repair photos are included in database backups.
+- 🔐 With customer consent, save a PIN/pattern and Apple/iCloud account ID (never an Apple password). Access details are encrypted on-device, excluded from AI and backups, and erased on Delivered, Cancelled, or Clear All Data.
+- ✨ A draggable floating AI chat button is available throughout the app, with voice-to-text question entry.
 - 📦 **Stock** (mobile, accessory, spare part) — delete സഹിതം
 - 💸 **Expense** ട്രാക്കിംഗ്
 - 📈 **Reports** — Today / Week / Month / All profit
@@ -79,6 +83,9 @@ Android Studio → Open → ഈ ഫോൾഡർ → **Build → Build APK(s)**.
 - അമർത്തിയാൽ ക്യാമറ തുറക്കും → ബാർകോഡ് / QR / IMEI സ്റ്റിക്കർ ഫോട്ടോ എടുക്കുക.
 - സ്വയം scan ചെയ്ത് ഫീൽഡിൽ നിറയും. ഇന്റർനെറ്റ് വേണ്ട (on-device).
 - **Stock → Add Stock Item**-ൽ **Take Photo** അല്ലെങ്കിൽ **Choose Photo** ഉപയോഗിച്ച് ഫോണിന്റെ ഫോട്ടോ ചേർക്കാം. ഫോട്ടോ stock item-നൊപ്പം സൂക്ഷിക്കും; stock list-ൽ thumbnail-ഉം backup-ൽ അതിന്റെ ഡാറ്റയും ഉൾപ്പെടും.
+- **Repair → New Repair**-ൽ ഫോൺ condition-ന്റെ ഒന്നിലധികം ചിത്രങ്ങൾ attach/remove ചെയ്യാം. Common issue-കൾ തിരഞ്ഞെടുക്കാം, complaint notes എഴുതാം, ഓരോ component-ഉം Working / Not working / Not checked ആയി mark ചെയ്യാം.
+- Lock PIN/pattern അല്ലെങ്കിൽ Apple/iCloud account ID രേഖപ്പെടുത്തുന്നതിന് മുമ്പ് customer-ന്റെ സമ്മതം വേണം. PIN/pattern encrypted ആയി app-private, non-backup storage-ൽ സൂക്ഷിക്കും; AI-യിലേക്കോ backup-ിലേക്കോ അയക്കില്ല; repair Delivered/Cancelled ആകുമ്പോൾ മായ്ക്കും. Apple ID password ഒരിക്കലും ചോദിക്കരുത്/നൽകരുത്. Voice input device speech-recognition service ഉപയോഗിക്കുന്നു.
+- സ്ക്രീനിന്റെ floating **✨** ബട്ടൺ drag ചെയ്ത് മാറ്റാം; tap ചെയ്താൽ AI chat തുറക്കും. Mic വഴി ചോദ്യം dictate ചെയ്ത് അയയ്ക്കുന്നതിന് മുമ്പ് സാധാരണ AI confirmation കാണിക്കും.
 - **More → Google Lens** ബട്ടൺ ഉപയോഗിച്ച് പ്രത്യേകം Lens ആപ്പും തുറക്കാം.
 
 ## ശ്രദ്ധിക്കുക
