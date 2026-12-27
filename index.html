@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="ml">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="FixCare POS usage guide and feature review checklist">
+  <title>FixCare POS | Usage & Feature Review</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #122237;
+      --muted: #62748a;
+      --line: #dce5ed;
+      --paper: #fff;
+      --canvas: #f3f7fa;
+      --brand: #0b7d5d;
+      --brand-light: #e7f6f0;
+      --blue: #2563eb;
+      --amber: #a45b08;
+      --amber-light: #fff5df;
+      --shadow: 0 14px 40px rgba(18, 34, 55, .07);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font: 16px/1.65 system-ui, -apple-system, "Noto Sans Malayalam", "Noto Sans", sans-serif;
+    }
+
+    a { color: var(--blue); }
+
+    .wrap { width: min(1120px, calc(100% - 32px)); margin: 0 auto; }
+
+    .hero {
+      padding: 44px 0 34px;
+      color: #fff;
+      background: linear-gradient(125deg, #075e49, #0f9d76 65%, #39b88e);
+    }
+
+    .hero-inner { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+    .eyebrow { margin: 0 0 8px; color: #d2f4e8; font-size: .85rem; font-weight: 700; letter-spacing: .04em; }
+    h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.15; }
+    .hero p:last-child { max-width: 720px; margin: 14px 0 0; color: #e4fff5; }
+    .version { flex: 0 0 auto; border: 1px solid #ffffff66; border-radius: 999px; padding: 7px 13px; font-size: .88rem; }
+
+    main { padding: 28px 0 60px; }
+    section { margin: 0 0 28px; }
+    .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin: 0 0 14px; }
+    h2 { margin: 0; font-size: 1.45rem; line-height: 1.3; }
+    h3 { margin: 0 0 7px; font-size: 1.08rem; line-height: 1.4; }
+    .hint { margin: 5px 0 0; color: var(--muted); font-size: .92rem; }
+
+    .summary, .card, .notice, .check-panel {
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--paper);
+      box-shadow: var(--shadow);
+    }
+
+    .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; overflow: hidden; }
+    .summary article { padding: 18px 20px; }
+    .summary article + article { border-left: 1px solid var(--line); }
+    .summary strong { display: block; font-size: 1.15rem; }
+    .summary span { color: var(--muted); font-size: .9rem; }
+
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .card { padding: 19px; }
+    .card p { margin: 7px 0 0; color: var(--muted); }
+    .card ol, .card ul { margin: 9px 0 0; padding-left: 22px; }
+    .card li { margin: 4px 0; }
+    .tag {
+      display: inline-flex; align-items: center; gap: 6px;
+      margin-bottom: 10px; border-radius: 999px; padding: 3px 10px;
+      color: var(--brand); background: var(--brand-light);
+      font-size: .78rem; font-weight: 750;
+    }
+    .notice { margin: 14px 0; padding: 15px 18px; border-color: #f1d59d; background: var(--amber-light); }
+    .notice strong { color: var(--amber); }
+
+    .check-panel { padding: 18px; }
+    .check-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .check-item {
+      display: flex; align-items: flex-start; gap: 10px;
+      min-height: 72px; border: 1px solid var(--line); border-radius: 12px;
+      padding: 12px; background: #fff;
+    }
+    .check-item input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--brand); }
+    .check-item span { flex: 1; }
+    .check-item small { display: block; color: var(--muted); }
+    .check-item:has(input:checked) { border-color: #68bfa0; background: #f3fbf7; }
+    .counter { color: var(--brand); font-size: .92rem; font-weight: 750; white-space: nowrap; }
+
+    .custom-row { display: flex; gap: 9px; margin-top: 15px; }
+    input[type="text"] {
+      min-width: 0; flex: 1; border: 1px solid #b9c8d6; border-radius: 10px;
+      padding: 10px 12px; font: inherit;
+    }
+    button {
+      border: 0; border-radius: 10px; padding: 10px 15px;
+      color: #fff; background: var(--brand); font: inherit; font-weight: 700; cursor: pointer;
+    }
+    button:hover { filter: brightness(.94); }
+    .remove {
+      flex: 0 0 auto; border: 1px solid var(--line); padding: 3px 9px;
+      color: var(--muted); background: #fff; font-size: .82rem;
+    }
+    .privacy { margin-top: 13px; color: var(--muted); font-size: .86rem; }
+    footer { padding: 18px 0 28px; color: var(--muted); text-align: center; font-size: .86rem; }
+
+    @media (max-width: 720px) {
+      .hero-inner { align-items: flex-start; flex-direction: column; }
+      .summary, .grid, .check-list { grid-template-columns: 1fr; }
+      .summary article + article { border-top: 1px solid var(--line); border-left: 0; }
+      .section-heading { align-items: flex-start; flex-direction: column; }
+    }
+
+    @media print {
+      body { background: #fff; }
+      .hero { padding: 20px 0; color: var(--ink); background: #fff; }
+      .hero p:last-child, .eyebrow { color: var(--muted); }
+      main { padding-top: 10px; }
+      .card, .summary, .check-panel { box-shadow: none; }
+      button, .custom-row, .remove { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap hero-inner">
+      <div>
+        <p class="eyebrow">FIXCARE POS · QUICK GUIDE</p>
+        <h1>ഉപയോഗ ഗൈഡും ഫീച്ചർ റിവ്യൂവും</h1>
+        <p>ഇപ്പോൾ app-ൽ എന്തൊക്കെ ചെയ്യാം, എവിടെ നിന്ന് തുടങ്ങാം, അടുത്തതായി എന്ത് ചേർക്കണം എന്ന് പരിശോധിക്കാൻ.</p>
+      </div>
+      <span class="version">Android · v1.3</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section aria-label="App overview">
+      <div class="summary">
+        <article><strong>Sales & Stock</strong><span>New/List, edit, IMEI scan, stock photos</span></article>
+        <article><strong>Repair desk</strong><span>Issues, condition checks, repair photos, secure intake</span></article>
+        <article><strong>Business tools</strong><span>Reports, ledger, backup, configurable AI</span></article>
+      </div>
+      <div class="notice">
+        <strong>ഡാറ്റയുടെ സ്ഥിതി:</strong> app പ്രധാനമായും ഫോണിലെ SQLite-ലാണ് ഡാറ്റ സൂക്ഷിക്കുന്നത്. Cloud sync/login നിലവിലെ build-ൽ ഇല്ല. Repair access details മാത്രം വേറെ encrypted, non-backup storage-ലാണ്.
+      </div>
+    </section>
+
+    <section>
+      <div class="section-heading">
+        <div>
+          <h2>എങ്ങനെ ഉപയോഗിക്കാം?</h2>
+          <p class="hint">താഴെയുള്ള tabs app-ിന്റെ bottom navigation-ലുള്ള വിഭാഗങ്ങളാണ്.</p>
+        </div>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <span class="tag">ഉണ്ട് · Sale</span>
+          <h3>പുതിയ sale ചേർക്കുക / തിരുത്തുക</h3>
+          <ol>
+            <li><b>Sale → New Sale</b> തുറക്കുക.</li>
+            <li>Stock-ിലുള്ള item തിരഞ്ഞെടുക്കുക, അല്ലെങ്കിൽ item വിവരങ്ങൾ നേരിട്ട് ചേർക്കുക.</li>
+            <li>IMEI ആവശ്യമെങ്കിൽ നൽകുകയോ <b>Scan Barcode / IMEI</b> ഉപയോഗിക്കുകയോ ചെയ്യുക.</li>
+            <li>Customer/payment വിവരങ്ങൾ നൽകി <b>Save Sale</b> അമർത്തുക.</li>
+            <li><b>Sales List</b>-ൽ പഴയ sale കണ്ടെത്തി <b>Edit</b> ചെയ്ത് resave ചെയ്യാം.</li>
+          </ol>
+        </article>
+        <article class="card">
+          <span class="tag">ഉണ്ട് · Stock</span>
+          <h3>സ്റ്റോക്കിൽ ഫോൺ / accessory ചേർക്കുക</h3>
+          <ol>
+            <li><b>Stock → Add Stock Item</b> തുറക്കുക.</li>
+            <li>പേര്, type, cost, selling price, quantity നൽകുക.</li>
+            <li>Mobile ആണെങ്കിൽ IMEI scan ചെയ്യാം; <b>Take Photo</b> അല്ലെങ്കിൽ <b>Choose Photo</b> ഉപയോഗിച്ച് ചിത്രം ചേർക്കാം.</li>
+            <li>Stock list-ൽ item-ന്റെ അളവ് പരിശോധിക്കുക; sale save ചെയ്യുമ്പോൾ stock quantity കുറയും.</li>
+          </ol>
+        </article>
+        <article class="card">
+          <span class="tag">ഉണ്ട് · Repair</span>
+          <h3>Repair job തുറക്കുക</h3>
+          <ol>
+            <li><b>Repair → New Repair</b>-ൽ customer, phone, device, IMEI, date എന്നിവ നൽകുക.</li>
+            <li>Common issue-കൾ select ചെയ്യുക; അധിക complaint <b>Issue / additional notes</b>-ൽ എഴുതുക.</li>
+            <li>Mic, earpiece, speaker, camera, charging, display, touch, buttons, Wi-Fi എന്നിവ <b>Working / Not working / Not checked</b> ആയി അടയാളപ്പെടുത്തുക.</li>
+            <li><b>Take Photo</b> അല്ലെങ്കിൽ <b>Choose Photo</b> ഉപയോഗിച്ച് പല ചിത്രങ്ങളും ചേർക്കാം; ഓരോ ചിത്രവും <b>Remove photo</b> ചെയ്യാം.</li>
+            <li>Status Pending, Delivered, Cancelled ആയി മാറ്റാം. <b>Repair List</b>-ൽ edit, status update, cancel, delete ലഭ്യമാണ്.</li>
+          </ol>
+        </article>
+        <article class="card">
+          <span class="tag">ഉണ്ട് · Repair privacy</span>
+          <h3>Customer-ന്റെ lock / Apple ID</h3>
+          <ul>
+            <li>Customer സമ്മതിച്ചാൽ മാത്രം lock type (PIN/Pattern)യും Apple/iCloud <b>ID മാത്രം</b>യും നൽകുക.</li>
+            <li>Apple ID password ഒരിക്കലും ചോദിക്കരുത്. PIN/pattern encrypted ആയി ഫോണിൽ സൂക്ഷിക്കുന്നു.</li>
+            <li>ഈ access details AI-യിലേക്കും backup-ിലേക്കും പോകില്ല; repair Delivered/Cancelled ആകുമ്പോൾ മായ്ക്കും.</li>
+            <li>Repair photos database backup-ിൽ ഉൾപ്പെടും; backup file കൈമാറുമ്പോൾ സൂക്ഷിക്കുക.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="tag">ഉണ്ട് · More</span>
+          <h3>Expenses, reports, backup</h3>
+          <ul>
+            <li><b>More</b>-ൽ expense ചേർക്കുകയും Today/Week/Month/All reports പരിശോധിക്കുകയും ചെയ്യാം.</li>
+            <li><b>Backup & Restore</b>-ൽ database backup export/import ചെയ്യാം. Backup-ിൽ repair photos ഉൾപ്പെടും; access codes ഉൾപ്പെടില്ല.</li>
+            <li>Backup file-ൽ customer, sale, repair, stock തുടങ്ങിയ സ്വകാര്യ വിവരങ്ങൾ ഉണ്ടാകാം; വിശ്വസനീയമായ സ്ഥലത്ത് മാത്രം സൂക്ഷിക്കുക.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="tag">ഉണ്ട് · Book & AI</span>
+          <h3>കണക്ക് Book, AI assistant</h3>
+          <ul>
+            <li><b>Book</b>-ൽ കിട്ടാനുള്ളത്/കൊടുക്കാനുള്ളത് ചേർത്ത് settle/delete ചെയ്യാം.</li>
+            <li><b>More → AI Assistant</b>-ൽ OpenAI-compatible provider (HTTPS URL, model, API key) ചേർക്കുക/test ചെയ്യുക.</li>
+            <li>Floating ✨ button tap ചെയ്ത് chat തുറക്കുക; drag ചെയ്ത് സ്ഥാനം മാറ്റാം.</li>
+            <li>Mic ഉപയോഗിച്ച് ചോദ്യം text ആയി dictate ചെയ്യാം. ഇത് live voice call അല്ല; AI-യ്ക്ക് text അയയ്ക്കുന്നതിന് മുമ്പ് confirmation വരും.</li>
+            <li>സ്ഥിരീകരിച്ചാൽ POS-ിലെ text records provider-ലേക്ക് അയയ്ക്കും; ചിത്രങ്ങളും repair access details-ഉം അയക്കില്ല.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-heading">
+        <div>
+          <h2>അടുത്തതായി ചേർക്കേണ്ടതുണ്ടോ? — പരിശോധിക്കുക</h2>
+          <p class="hint">ഇവ ഇപ്പോഴത്തെ app-ിൽ ഇല്ലാത്തതോ കൂടുതൽ ശക്തമാക്കാവുന്നതോ ആയ സാധ്യതകളാണ്. ആവശ്യമുള്ളവ tick ചെയ്യുക.</p>
+        </div>
+        <div class="counter" id="selectedCount" aria-live="polite">0 തിരഞ്ഞെടുത്തു</div>
+      </div>
+      <div class="check-panel">
+        <div class="check-list" id="suggestions">
+          <label class="check-item"><input type="checkbox" data-id="login"><span><b>Login / user roles</b><small>Owner, technician, cashier access വേർതിരിക്കുക; ഇപ്പോൾ account/role സംവിധാനമില്ല.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="cloud"><span><b>Cloud sync / multiple devices</b><small>ഫോണുകൾക്കിടയിൽ live sync, remote backup, conflict handling.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="invoice"><span><b>Invoice / receipt PDF & share</b><small>Sale/repair receipt print, PDF, WhatsApp share.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="low-stock"><span><b>Low-stock & reorder alerts</b><small>Minimum quantity, supplier, purchase history, reorder reminder.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="repair-history"><span><b>Repair history & customer updates</b><small>Status timeline, warranty, due date, customer notification.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="consent"><span><b>Customer consent record</b><small>Credential permission checkbox-ിന് പുറമേ consent timestamp/signature രേഖപ്പെടുത്തുക.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="secret-expiry"><span><b>Pending repair secret expiry</b><small>ദീർഘകാലം Pending ആയാൽ PIN/pattern സ്വയം മായ്ക്കുക അല്ലെങ്കിൽ reminder നൽകുക.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="backup-encryption"><span><b>Encrypted backup</b><small>Database backup-ിന് password/encryption അല്ലെങ്കിൽ selective export.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="ai-privacy"><span><b>AI data controls</b><small>AI-യിലേക്ക് അയയ്ക്കുന്ന വിഭാഗങ്ങൾ തിരഞ്ഞെടുക്കുക; customer data redact ചെയ്യുക.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="voice"><span><b>AI spoken replies</b><small>ഇപ്പോൾ voice-to-text input മാത്രം; AI മറുപടി ശബ്ദമായി വായിക്കുന്ന option വേണമോ?</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="export"><span><b>CSV / Excel export</b><small>Sales, stock, repairs, expenses reports export ചെയ്യുക.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="app-lock"><span><b>App lock / biometric</b><small>ഫോൺ കൈമാറുമ്പോൾ business/customer records സംരക്ഷിക്കാൻ.</small></span></label>
+        </div>
+        <p class="privacy">Tick ചെയ്തവയും സ്വന്തം നിർദ്ദേശങ്ങളും ഈ browser-ൽ മാത്രം save ചെയ്യും (localStorage); server-ലേക്ക് അയയ്ക്കില്ല. വേറെ browser/device ഉപയോഗിച്ചാൽ വീണ്ടും tick ചെയ്യണം.</p>
+        <div class="custom-row">
+          <input id="customIdea" type="text" maxlength="160" placeholder="നിങ്ങൾക്ക് വേണ്ട മറ്റൊരു feature എഴുതുക" aria-label="Custom feature idea">
+          <button id="addIdea" type="button">ചേർക്കുക</button>
+        </div>
+        <div class="check-list" id="customSuggestions" style="margin-top:10px"></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="notice">
+        <strong>പ്രധാന കുറിപ്പ്:</strong> Repair intake-ൽ PIN/pattern ഉപയോഗിക്കുന്നത് customer-ന്റെ വ്യക്തമായ അനുമതിയോടെ മാത്രം. Apple/iCloud password ശേഖരിക്കരുത്. Customer data ഉൾപ്പെടാവുന്ന AI/backup പ്രവൃത്തികൾക്ക് മുമ്പ് വിവരങ്ങൾ പരിശോധിക്കുക.
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">FixCare POS · Usage guide · Offline HTML — internet/dependencies ആവശ്യമില്ല</footer>
+
+  <script>
+    (function () {
+      const stateKey = "fixcare-usage-checklist-v1";
+      const ideaKey = "fixcare-usage-custom-ideas-v1";
+      const checks = Array.from(document.querySelectorAll("#suggestions input[type=checkbox]"));
+      const count = document.getElementById("selectedCount");
+      const ideasBox = document.getElementById("customSuggestions");
+      let state = {};
+      let ideas = [];
+
+      try {
+        state = JSON.parse(localStorage.getItem(stateKey) || "{}");
+        ideas = JSON.parse(localStorage.getItem(ideaKey) || "[]");
+        if (!state || typeof state !== "object" || Array.isArray(state)) state = {};
+        if (!Array.isArray(ideas)) ideas = [];
+      } catch (error) {
+        state = {};
+        ideas = [];
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(stateKey, JSON.stringify(state));
+          localStorage.setItem(ideaKey, JSON.stringify(ideas));
+        } catch (error) {
+          count.textContent = "Browser storage unavailable";
+        }
+      }
+
+      function updateCount() {
+        const total = checks.filter(function (check) { return check.checked; }).length
+          + ideas.filter(function (idea) { return idea.selected; }).length;
+        count.textContent = total + " തിരഞ്ഞെടുത്തു";
+      }
+
+      function renderIdeas() {
+        ideasBox.replaceChildren();
+        ideas.forEach(function (idea, index) {
+          const label = document.createElement("label");
+          label.className = "check-item";
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.checked = Boolean(idea.selected);
+          checkbox.addEventListener("change", function () {
+            idea.selected = checkbox.checked;
+            saveState();
+            updateCount();
+          });
+          const text = document.createElement("span");
+          text.textContent = idea.text;
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "remove";
+          remove.textContent = "നീക്കുക";
+          remove.setAttribute("aria-label", "Remove " + idea.text);
+          remove.addEventListener("click", function () {
+            ideas.splice(index, 1);
+            saveState();
+            renderIdeas();
+            updateCount();
+          });
+          label.append(checkbox, text, remove);
+          ideasBox.appendChild(label);
+        });
+      }
+
+      checks.forEach(function (check) {
+        check.checked = Boolean(state[check.dataset.id]);
+        check.addEventListener("change", function () {
+          state[check.dataset.id] = check.checked;
+          saveState();
+          updateCount();
+        });
+      });
+
+      document.getElementById("addIdea").addEventListener("click", function () {
+        const field = document.getElementById("customIdea");
+        const text = field.value.trim();
+        if (!text) {
+          field.focus();
+          return;
+        }
+        ideas.push({ text: text, selected: true });
+        field.value = "";
+        saveState();
+        renderIdeas();
+        updateCount();
+      });
+
+      document.getElementById("customIdea").addEventListener("keydown", function (event) {
+        if (event.key === "Enter") document.getElementById("addIdea").click();
+      });
+
+      renderIdeas();
+      updateCount();
+    }());
+  </script>
+</body>
+</html>
