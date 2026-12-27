@@ -6,16 +6,30 @@ import android.database.sqlite.SQLiteDatabase;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.Set;
+
 final class AiContextBuilder {
-    private static final String[] TABLES = {
-            "products", "sales", "sale_items", "repairs", "expenses", "ledger", "settings"
+    private static final String[][] TABLES = {
+            {"stock", "products"},
+            {"sales", "sales"},
+            {"sales", "sale_items"},
+            {"repairs", "repairs"},
+            {"expenses", "expenses"},
+            {"ledger", "ledger"}
     };
 
     private AiContextBuilder() { }
 
     static String build(SQLiteDatabase db) throws Exception {
+        return build(db, new java.util.HashSet<>(java.util.Arrays.asList(
+                "stock", "sales", "repairs", "expenses", "ledger")), false);
+    }
+
+    static String build(SQLiteDatabase db, Set<String> selectedCategories, boolean redactCustomerData) throws Exception {
         JSONObject context = new JSONObject();
-        for (String table : TABLES) {
+        for (String[] mapping : TABLES) {
+            if (!selectedCategories.contains(mapping[0])) continue;
+            String table = mapping[1];
             JSONArray rows = new JSONArray();
             Cursor cursor = db.rawQuery("SELECT * FROM " + table, null);
             try {
@@ -32,7 +46,8 @@ final class AiContextBuilder {
                                 row.put(column, cursor.getDouble(i));
                                 break;
                             case Cursor.FIELD_TYPE_STRING:
-                                row.put(column, cursor.getString(i));
+                                row.put(column, redactCustomerData && isCustomerData(column)
+                                        ? "[redacted]" : cursor.getString(i));
                                 break;
                             case Cursor.FIELD_TYPE_NULL:
                                 row.put(column, JSONObject.NULL);
@@ -50,5 +65,10 @@ final class AiContextBuilder {
             context.put(table, rows);
         }
         return context.toString();
+    }
+
+    private static boolean isCustomerData(String column) {
+        return "customer".equalsIgnoreCase(column) || "phone".equalsIgnoreCase(column)
+                || "imei".equalsIgnoreCase(column) || "consentName".equalsIgnoreCase(column);
     }
 }

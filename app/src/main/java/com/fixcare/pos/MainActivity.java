@@ -3,6 +3,9 @@ package com.fixcare.pos;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.app.PendingIntent;
+import android.app.AlarmManager;
+import android.hardware.biometrics.BiometricPrompt;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -12,6 +15,9 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Build;
+import android.os.CancellationSignal;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -29,9 +35,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.FrameLayout;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
 import android.provider.MediaStore;
 import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
+import android.graphics.pdf.PdfDocument;
 import androidx.core.content.FileProvider;
 import com.google.mlkit.vision.barcode.BarcodeScanner;
 import com.google.mlkit.vision.barcode.BarcodeScanning;
@@ -45,6 +54,15 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
+import java.io.BufferedWriter;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -63,6 +81,7 @@ public class MainActivity extends Activity {
     private TextView headerSub;
     private final List<TextView[]> navViews = new ArrayList<>(); // [icon,label]
     private final String[] navKeys = {"home", "sale", "repair", "stock", "ledger", "more"};
+    private final List<View> navItems = new ArrayList<>();
     private String screen = "home";
     private String saleMode = "list";
     private int editingSaleId = -1;
@@ -212,6 +231,16 @@ public class MainActivity extends Activity {
     private ImageView stockPhotoPreview;
     private AiProviderStore aiProviderStore;
     private RepairSecretStore repairSecretStore;
+    private LocalUserStore localUserStore;
+    private LocalUserStore.User currentUser;
+    private LocalUserStore.User biometricUser;
+    private TextToSpeech textToSpeech;
+    private boolean ttsReady;
+    private long backgroundAt;
+    private char[] pendingBackupPassword;
+    private static final int REQ_CSV_EXPORT = 19;
+    private String pendingCsvType;
+    private static final int LOCK_TIMEOUT_MS = 30_000;
     private final List<AiMessage> aiChat = new ArrayList<>();
     private final ExecutorService aiExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -249,6 +278,14 @@ public class MainActivity extends Activity {
         db = new DbHelper(this).getWritableDatabase();
         aiProviderStore = new AiProviderStore(this);
         repairSecretStore = new RepairSecretStore(this);
+        localUserStore = new LocalUserStore(db);
+        textToSpeech = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) {
+                int languageStatus = textToSpeech.setLanguage(Locale.getDefault());
+                ttsReady = languageStatus != TextToSpeech.LANG_MISSING_DATA
+                        && languageStatus != TextToSpeech.LANG_NOT_SUPPORTED;
+            }
+        });
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -282,6 +319,18 @@ public class MainActivity extends Activity {
         gear.setPadding(dp(12), 0, dp(4), 0);
         gear.setOnClickListener(v -> showScreen("more"));
         header.addView(gear);
+        TextView lock = new TextView(this);
+        lock.setText("\uD83D\uDD12");
+        lock.setTextColor(Color.WHITE);
+        lock.setTextSize(20);
+        lock.setPadding(dp(12), 0, dp(4), 0);
+        lock.setContentDescription("Lock FixCare");
+        lock.setOnClickListener(v -> {
+            currentUser = null;
+            updateRoleUi();
+            showLogin();
+        });
+        header.addView(lock);
         root.addView(header, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         // scroll content
@@ -318,6 +367,7 @@ public class MainActivity extends Activity {
             item.setOnClickListener(v -> showScreen(key));
             nav.addView(item, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
             navViews.add(new TextView[]{ic, lb});
+            navItems.add(item);
         }
         root.addView(nav, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
@@ -361,6 +411,8 @@ public class MainActivity extends Activity {
         setContentView(appFrame);
         loadSettingsHeader();
         showScreen("home");
+        if (!localUserStore.hasUsers()) showOwnerSetup();
+        else showLogin();
     }
 
     // ---------- helpers ----------
@@ -511,6 +563,11 @@ public class MainActivity extends Activity {
         db.insertWithOnConflict("settings", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
+    private void reopenDatabase() {
+        db = new DbHelper(this).getWritableDatabase();
+        localUserStore = new LocalUserStore(db);
+    }
+
     private void addItem(LinearLayout box, String title, String sub, String amt, int amtColor) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -545,10 +602,15 @@ public class MainActivity extends Activity {
     }
 
     private void showScreen(String s) {
+        if (currentUser != null && !canOpenScreen(s)) {
+            toast("Your " + currentUser.role + " role cannot open this section");
+            s = firstAllowedScreen();
+        }
         screen = s;
         content.removeAllViews();
         // nav highlight
         for (int i = 0; i < navKeys.length; i++) {
+            navItems.get(i).setVisibility(currentUser == null || canOpenScreen(navKeys[i]) ? View.VISIBLE : View.GONE);
             boolean on = navKeys[i].equals("ai".equals(s) ? "more" : s);
             int col = on ? PRI : MUT;
             navViews.get(i)[0].setTextColor(col);
@@ -566,6 +628,251 @@ public class MainActivity extends Activity {
         // scroll to top
         View parent = (View) content.getParent();
         if (parent instanceof ScrollView) ((ScrollView) parent).scrollTo(0, 0);
+    }
+
+    private boolean canOpenScreen(String target) {
+        if (currentUser == null || "owner".equals(currentUser.role)) return true;
+        if ("technician".equals(currentUser.role)) return "repair".equals(target);
+        if ("cashier".equals(currentUser.role)) return "sale".equals(target) || "stock".equals(target);
+        return false;
+    }
+
+    private String firstAllowedScreen() {
+        if (currentUser == null || "owner".equals(currentUser.role)) return "home";
+        return "technician".equals(currentUser.role) ? "repair" : "sale";
+    }
+
+    private void showOwnerSetup() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(8), dp(18), 0);
+        EditText display = in("Owner name", false);
+        EditText username = in("Username (3+ characters)", false);
+        EditText password = in("Password (8+ characters)", false);
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setSaveEnabled(false);
+        EditText confirmPassword = in("Confirm password", false);
+        confirmPassword.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        confirmPassword.setSaveEnabled(false);
+        form.addView(display);
+        form.addView(username);
+        form.addView(password);
+        form.addView(confirmPassword);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Create FixCare owner account")
+                .setMessage("Accounts and roles are stored on this device only. Cloud sync is not enabled.")
+                .setView(form).setCancelable(false)
+                .setPositiveButton("Create Owner", null).create();
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String name = display.getText().toString().trim();
+            String user = username.getText().toString().trim();
+            String pass = password.getText().toString();
+            if (name.isEmpty() || !pass.equals(confirmPassword.getText().toString())) {
+                toast("Enter a name and matching passwords");
+                return;
+            }
+            try {
+                localUserStore.addUser(user, name, "owner", pass.toCharArray());
+                dialog.dismiss();
+                showLogin();
+            } catch (Exception e) {
+                toast(e.getMessage());
+            }
+        }));
+        dialog.show();
+    }
+
+    private void showLogin() {
+        List<LocalUserStore.User> users = localUserStore.getUsers();
+        if (users.isEmpty()) {
+            showOwnerSetup();
+            return;
+        }
+        String[] names = new String[users.size()];
+        for (int i = 0; i < users.size(); i++) names[i] = users.get(i).displayName + " (" + users.get(i).role + ")";
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(8), dp(18), 0);
+        Spinner chooser = spinner(names);
+        EditText password = in("Password", false);
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setSaveEnabled(false);
+        form.addView(chooser);
+        form.addView(password);
+        TextView biometric = null;
+        if (getSetting("biometricUnlock", "false").equals("true") && biometricUser != null) {
+            biometric = btn("Unlock with biometrics", INFO);
+            form.addView(biometric);
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Unlock FixCare")
+                .setView(form).setCancelable(false).setPositiveButton("Sign in", null).create();
+        if (biometric != null) {
+            final AlertDialog loginDialog = dialog;
+            biometric.setOnClickListener(v -> authenticateBiometric(loginDialog));
+        }
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                LocalUserStore.User user = localUserStore.authenticate(
+                        users.get(chooser.getSelectedItemPosition()).username,
+                        password.getText().toString().toCharArray());
+                if (user == null) {
+                    password.setText("");
+                    toast("Incorrect password");
+                    return;
+                }
+                currentUser = user;
+                biometricUser = user;
+                dialog.dismiss();
+                updateRoleUi();
+                showScreen(firstAllowedScreen());
+                expireRepairSecrets();
+            } catch (Exception e) {
+                toast("Sign in failed: " + e.getMessage());
+            }
+        }));
+        dialog.show();
+    }
+
+    private void authenticateBiometric(AlertDialog dialog) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            toast("Biometric unlock requires Android 9 or later; use your password");
+            return;
+        }
+        BiometricPrompt prompt = new BiometricPrompt.Builder(this)
+                .setTitle("Unlock FixCare")
+                .setSubtitle("Verify your identity")
+                .setNegativeButton("Use password", getMainExecutor(), (d, which) -> { })
+                .build();
+        prompt.authenticate(new CancellationSignal(), getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+            @Override
+            public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                if (biometricUser == null) return;
+                currentUser = biometricUser;
+                dialog.dismiss();
+                updateRoleUi();
+                showScreen(firstAllowedScreen());
+                expireRepairSecrets();
+            }
+
+            @Override
+            public void onAuthenticationFailed() {
+                toast("Biometric not recognized");
+            }
+
+            @Override
+            public void onAuthenticationError(int errorCode, CharSequence errString) {
+                if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED) {
+                    toast("Biometric unlock failed: " + errString);
+                }
+            }
+        });
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (currentUser != null && backgroundAt > 0
+                && SystemClock.elapsedRealtime() - backgroundAt >= LOCK_TIMEOUT_MS) {
+            currentUser = null;
+            updateRoleUi();
+            showLogin();
+        }
+        backgroundAt = 0;
+    }
+
+    @Override
+    protected void onStop() {
+        if (currentUser != null) backgroundAt = SystemClock.elapsedRealtime();
+        super.onStop();
+    }
+
+    private void updateRoleUi() {
+        for (int i = 0; i < navKeys.length; i++) {
+            navItems.get(i).setVisibility(currentUser == null || canOpenScreen(navKeys[i]) ? View.VISIBLE : View.GONE);
+        }
+        if (aiFab != null) aiFab.setVisibility(currentUser == null || "owner".equals(currentUser.role) ? View.VISIBLE : View.GONE);
+    }
+
+    private void showUserManager() {
+        if (currentUser == null || !"owner".equals(currentUser.role)) return;
+        List<LocalUserStore.User> users = localUserStore.getUsers();
+        String[] labels = new String[users.size()];
+        for (int i = 0; i < users.size(); i++) {
+            LocalUserStore.User user = users.get(i);
+            labels[i] = user.displayName + " · " + user.role;
+        }
+        new AlertDialog.Builder(this).setTitle("Local users and roles")
+                .setItems(labels, (dialog, which) -> {
+                    LocalUserStore.User selected = users.get(which);
+                    new AlertDialog.Builder(this).setTitle(selected.displayName)
+                            .setItems(new String[]{"Change password", "Delete user"}, (d, action) -> {
+                                if (action == 0) showChangeUserPassword(selected);
+                                else confirm("Delete user " + selected.displayName + "?", () -> {
+                                    try {
+                                        if (selected.id == currentUser.id) throw new Exception("Sign out before deleting the active owner");
+                                        localUserStore.deleteUser(selected.id);
+                                        showUserManager();
+                                    } catch (Exception e) {
+                                        toast(e.getMessage());
+                                    }
+                                });
+                            }).show();
+                }).setPositiveButton("Add User", (dialog, which) -> showAddUser())
+                .setNegativeButton("Close", null).show();
+    }
+
+    private void showChangeUserPassword(LocalUserStore.User user) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(8), dp(18), 0);
+        EditText password = in("New password (8+ characters)", false);
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setSaveEnabled(false);
+        EditText confirmPassword = in("Confirm new password", false);
+        confirmPassword.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        confirmPassword.setSaveEnabled(false);
+        form.addView(password);
+        form.addView(confirmPassword);
+        new AlertDialog.Builder(this).setTitle("Change password for " + user.displayName).setView(form)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    if (!password.getText().toString().equals(confirmPassword.getText().toString())) {
+                        toast("Passwords do not match");
+                        return;
+                    }
+                    try {
+                        localUserStore.updatePassword(user.id, password.getText().toString().toCharArray());
+                        toast("Password changed");
+                    } catch (Exception e) {
+                        toast(e.getMessage());
+                    }
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void showAddUser() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(8), dp(18), 0);
+        EditText display = in("Display name", false);
+        EditText username = in("Username", false);
+        Spinner role = spinner(new String[]{"technician", "cashier", "owner"});
+        EditText password = in("Password (8+ characters)", false);
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setSaveEnabled(false);
+        form.addView(display);
+        form.addView(username);
+        form.addView(role);
+        form.addView(password);
+        new AlertDialog.Builder(this).setTitle("Add local user").setView(form)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    try {
+                        localUserStore.addUser(username.getText().toString(), display.getText().toString(),
+                                role.getSelectedItem().toString(), password.getText().toString().toCharArray());
+                        showUserManager();
+                    } catch (Exception e) {
+                        toast(e.getMessage());
+                    }
+                }).setNegativeButton("Cancel", null).show();
     }
 
     // ---------- HOME ----------
@@ -588,6 +895,19 @@ public class MainActivity extends Activity {
         row2.addView(statCard("Today Profit", money(net), net < 0 ? DANGER : GREEN), weightLp());
         content.addView(row1);
         content.addView(row2);
+
+        LinearLayout lowStock = card();
+        lowStock.addView(h("⚠ Low-stock alerts"));
+        Cursor low = db.rawQuery("SELECT name,qty,minQty FROM products WHERE minQty>0 AND qty<=minQty ORDER BY qty ASC LIMIT 8", null);
+        int lowCount = 0;
+        while (low.moveToNext()) {
+            lowCount++;
+            lowStock.addView(muted(low.getString(0) + ": " + low.getInt(1) + " left (minimum " + low.getInt(2) + ")"));
+        }
+        low.close();
+        if (lowCount > 0) {
+            content.addView(lowStock, 0);
+        }
 
         LinearLayout qc = card();
         qc.addView(h("\u26A1 Quick Actions"));
@@ -841,6 +1161,9 @@ public class MainActivity extends Activity {
                 showScreen("sale");
             });
             row.addView(edit, new LinearLayout.LayoutParams(dp(82), LayoutParams.WRAP_CONTENT));
+            TextView receipt = btn("Receipt", PRI);
+            receipt.setOnClickListener(v -> shareSaleReceipt(id));
+            row.addView(receipt);
             list.addView(row);
         }
         cur.close();
@@ -1090,10 +1413,15 @@ public class MainActivity extends Activity {
         String oldSecretRef = null;
         String savedIssues = null;
         String savedChecks = null;
+        String savedExpiry = null;
+        String savedDueDate = null;
+        String savedWarranty = null;
+        String savedConsentName = null;
+        String savedConsentAt = null;
         JSONObject savedSecrets = null;
         if (editing) {
             existing = db.rawQuery(
-                    "SELECT date,customer,phone,device,imei,issue,partsCost,charge,status,issues,checks,secretRef FROM repairs WHERE id=?",
+                    "SELECT date,customer,phone,device,imei,issue,partsCost,charge,status,issues,checks,secretRef,secretExpiresAt,dueDate,warrantyUntil,consentName,consentAt FROM repairs WHERE id=?",
                     new String[]{String.valueOf(editingRepairId)});
             if (!existing.moveToFirst()) {
                 existing.close();
@@ -1106,6 +1434,11 @@ public class MainActivity extends Activity {
             oldSecretRef = existing.getString(11);
             savedIssues = existing.getString(9);
             savedChecks = existing.getString(10);
+            savedExpiry = existing.getString(12);
+            savedDueDate = existing.getString(13);
+            savedWarranty = existing.getString(14);
+            savedConsentName = existing.getString(15);
+            savedConsentAt = existing.getString(16);
             repairPhotos.clear();
             Cursor photos = db.rawQuery("SELECT photo FROM repair_photos WHERE repairId=? ORDER BY id",
                     new String[]{String.valueOf(editingRepairId)});
@@ -1132,6 +1465,10 @@ public class MainActivity extends Activity {
         final EditText parts = in("Parts cost", true);
         final EditText charge = in("Service charge", true);
         final EditText date = in("Date", false);
+        final EditText dueDate = in("Expected completion (YYYY-MM-DD)", false);
+        final EditText warrantyUntil = in("Warranty valid until (YYYY-MM-DD, optional)", false);
+        final EditText secretExpiry = in("Erase access details on (YYYY-MM-DD)", false);
+        final EditText consentName = in("Customer name/signature for consent", false);
         final Spinner status = spinner(new String[]{"Pending", "Delivered", "Cancelled"});
         final Spinner lockType = spinner(new String[]{"None", "PIN code", "Pattern"});
         final EditText lockValue = in("PIN or pattern sequence (stored encrypted)", false);
@@ -1140,7 +1477,7 @@ public class MainActivity extends Activity {
         final EditText cloudId = in("iCloud / Apple ID (ID only; never enter a password)", false);
         cloudId.setSaveEnabled(false);
         final CheckBox consent = new CheckBox(this);
-        consent.setText("Customer consents to securely storing access details until this job is delivered or cancelled");
+        consent.setText("Customer consents to securely storing access details until delivered, cancelled, or the expiry date");
         consent.setTextColor(TXT);
         consent.setTextSize(13);
         date.setText(today());
@@ -1178,6 +1515,10 @@ public class MainActivity extends Activity {
         repairPhotoList.setOrientation(LinearLayout.VERTICAL);
         if (editing) {
             date.setText(nz(existing.getString(0), today()));
+            dueDate.setText(nz(savedDueDate, ""));
+            warrantyUntil.setText(nz(savedWarranty, ""));
+            secretExpiry.setText(nz(savedExpiry, ""));
+            consentName.setText(nz(savedConsentName, ""));
             cust.setText(nz(existing.getString(1), ""));
             phone.setText(nz(existing.getString(2), ""));
             device.setText(nz(existing.getString(3), ""));
@@ -1195,8 +1536,12 @@ public class MainActivity extends Activity {
                     : ("Pattern".equals(savedSecrets.optString("lockType")) ? 2 : 0));
             lockValue.setText(savedSecrets.optString("lockValue", ""));
             cloudId.setText(savedSecrets.optString("cloudId", ""));
-            consent.setChecked(true);
         }
+        consent.setChecked(savedConsentAt != null);
+        final String originalConsentAt = savedConsentAt;
+        final String originalConsentName = savedConsentName;
+        final boolean[] consentReaffirmed = {false};
+        consent.setOnCheckedChangeListener((button, checked) -> consentReaffirmed[0] = true);
         c.addView(lbl("Customer")); c.addView(cust);
         c.addView(lbl("Phone")); c.addView(phone);
         c.addView(lbl("Device")); c.addView(device);
@@ -1222,11 +1567,17 @@ public class MainActivity extends Activity {
         c.addView(lockValue);
         c.addView(lbl("Apple / iCloud account"));
         c.addView(cloudId);
-        c.addView(muted("Ask the customer first. Only the account ID is accepted, never an Apple ID password. Details are encrypted on this device, excluded from backup and AI, and erased when delivered or cancelled."));
+        c.addView(lbl("Access-detail expiry"));
+        c.addView(secretExpiry);
+        c.addView(lbl("Customer consent record"));
+        c.addView(consentName);
+        c.addView(muted("Ask the customer first. Only the account ID is accepted, never an Apple ID password. Details are encrypted on this device, excluded from backup and AI, and erased when delivered, cancelled, or on the chosen expiry date."));
         c.addView(consent);
         c.addView(lbl("Parts Cost")); c.addView(parts);
         c.addView(lbl("Service Charge")); c.addView(charge);
         c.addView(lbl("Date")); c.addView(date);
+        c.addView(lbl("Expected Completion")); c.addView(dueDate);
+        c.addView(lbl("Warranty Until")); c.addView(warrantyUntil);
         c.addView(lbl("Status")); c.addView(status);
 
         final String priorSecretRef = oldSecretRef;
@@ -1246,6 +1597,10 @@ public class MainActivity extends Activity {
             String selectedLockType = lockType.getSelectedItem().toString();
             String lockSecret = lockValue.getText().toString().trim();
             String accountId = cloudId.getText().toString().trim();
+            String expiryDate = secretExpiry.getText().toString().trim();
+            String signedBy = consentName.getText().toString().trim();
+            String due = dueDate.getText().toString().trim();
+            String warranty = warrantyUntil.getText().toString().trim();
             boolean hasSecret = !lockSecret.isEmpty() || !accountId.isEmpty();
             if (hasSecret && !consent.isChecked()) {
                 toast("Get customer consent before storing access details");
@@ -1255,8 +1610,19 @@ public class MainActivity extends Activity {
                 toast("Choose PIN code or Pattern for the phone lock");
                 return;
             }
+            if (hasSecret && (!isValidDate(expiryDate) || expiryDate.compareTo(today()) < 0)) {
+                toast("Choose an access-detail expiry date today or later");
+                return;
+            }
+            if (consent.isChecked() && signedBy.isEmpty()) {
+                toast("Record the consenting customer's name");
+                return;
+            }
+            if (!due.isEmpty() && !isValidDate(due)) { toast("Enter expected completion as YYYY-MM-DD"); return; }
+            if (!warranty.isEmpty() && !isValidDate(warranty)) { toast("Enter warranty date as YYYY-MM-DD"); return; }
             String secretRef = "Pending".equals(selectedStatus) && hasSecret && consent.isChecked()
                     ? (priorSecretRef == null ? UUID.randomUUID().toString() : priorSecretRef) : null;
+            String savedSecretExpiry = secretRef == null ? null : expiryDate;
             if (priorSecretRef != null && !priorSecretRef.equals(secretRef)) {
                 try {
                     repairSecretStore.delete(priorSecretRef);
@@ -1286,6 +1652,20 @@ public class MainActivity extends Activity {
             cv.put("partsCost", partsValue);
             cv.put("charge", chargeValue);
             cv.put("status", selectedStatus);
+            if (due.isEmpty()) cv.putNull("dueDate"); else cv.put("dueDate", due);
+            if (warranty.isEmpty()) cv.putNull("warrantyUntil"); else cv.put("warrantyUntil", warranty);
+            if (signedBy.isEmpty() || !consent.isChecked()) {
+                cv.putNull("consentAt");
+                cv.putNull("consentName");
+            } else {
+                String consentTime = originalConsentAt != null
+                        && signedBy.equals(originalConsentName) && !consentReaffirmed[0]
+                        ? originalConsentAt
+                        : new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+                cv.put("consentAt", consentTime);
+                cv.put("consentName", signedBy);
+            }
+            if (savedSecretExpiry == null) cv.putNull("secretExpiresAt"); else cv.put("secretExpiresAt", savedSecretExpiry);
             if (secretRef == null) cv.putNull("secretRef"); else cv.put("secretRef", secretRef);
             int repairId = editingRepairId;
             db.beginTransaction();
@@ -1299,6 +1679,8 @@ public class MainActivity extends Activity {
                     if (inserted == -1) throw new Exception("Could not save repair job");
                     repairId = (int) inserted;
                 }
+                if (!editing) addRepairEvent(repairId, selectedStatus, "Repair job created");
+                else if (!selectedStatus.equals(editingRepairStatus)) addRepairEvent(repairId, selectedStatus, "Status changed");
                 db.delete("repair_photos", "repairId=?", new String[]{String.valueOf(repairId)});
                 for (RepairPhoto photo : repairPhotos) {
                     ContentValues photoValues = new ContentValues();
@@ -1336,6 +1718,10 @@ public class MainActivity extends Activity {
                         secretWarning = "Secure detail cleanup failed: " + clearError.getMessage();
                     }
                 }
+                if (secretWarning == null) scheduleRepairSecretExpiry(repairId, secretRef, savedSecretExpiry);
+                else cancelRepairSecretExpiry(repairId, secretRef);
+            } else if (priorSecretRef != null) {
+                cancelRepairSecretExpiry(editingRepairId > 0 ? editingRepairId : -1, priorSecretRef);
             }
             editingRepairId = -1;
             repairPhotos.clear();
@@ -1454,8 +1840,7 @@ public class MainActivity extends Activity {
             String dev = nz(cur.getString(2), "Device");
             String st = cur.getString(6);
             LinearLayout rowWrap = new LinearLayout(this);
-            rowWrap.setOrientation(LinearLayout.HORIZONTAL);
-            rowWrap.setGravity(Gravity.CENTER_VERTICAL);
+            rowWrap.setOrientation(LinearLayout.VERTICAL);
             LinearLayout tx = new LinearLayout(this);
             tx.setOrientation(LinearLayout.VERTICAL);
             TextView t = new TextView(this);
@@ -1467,7 +1852,10 @@ public class MainActivity extends Activity {
             s.setTextSize(12);
             s.setTextColor("Delivered".equals(st) ? GREEN : WARN);
             tx.addView(t); tx.addView(s);
-            rowWrap.addView(tx, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            rowWrap.addView(tx);
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.CENTER_VERTICAL);
             TextView edit = btn("Edit", INFO);
             edit.setOnClickListener(v -> {
                 editingRepairId = id;
@@ -1475,7 +1863,17 @@ public class MainActivity extends Activity {
                 repairMode = "add";
                 showScreen("repair");
             });
-            rowWrap.addView(edit, new LinearLayout.LayoutParams(dp(76), LayoutParams.WRAP_CONTENT));
+            actions.addView(edit, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            TextView history = btn("History", Color.parseColor("#e2e8f0"));
+            history.setTextColor(TXT);
+            history.setOnClickListener(v -> showRepairHistory(id));
+            actions.addView(history, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            TextView updateCustomer = btn("Notify", INFO);
+            updateCustomer.setOnClickListener(v -> shareRepairStatus(id));
+            actions.addView(updateCustomer, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            TextView receipt = btn("Receipt", PRI);
+            receipt.setOnClickListener(v -> shareRepairReceipt(id));
+            actions.addView(receipt, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
             if (!"Cancelled".equals(st)) {
                 TextView tog = new TextView(this);
                 tog.setText("Delivered".equals(st) ? "\u21BA" : "\u2713");
@@ -1486,14 +1884,14 @@ public class MainActivity extends Activity {
                     String next = "Delivered".equals(st) ? "Pending" : "Delivered";
                     setRepairStatus(id, next);
                 });
-                rowWrap.addView(tog);
+                actions.addView(tog, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
             }
             if ("Pending".equals(st)) {
                 TextView cancel = btn("Cancel", DANGER);
                 cancel.setOnClickListener(v -> confirm("Cancel this repair and erase its stored access details?", () -> {
                     setRepairStatus(id, "Cancelled");
                 }));
-                rowWrap.addView(cancel);
+                actions.addView(cancel, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
             }
             TextView del = new TextView(this);
             del.setText("\uD83D\uDDD1");
@@ -1502,7 +1900,8 @@ public class MainActivity extends Activity {
             del.setOnClickListener(v -> confirm("Delete this repair job?", () -> {
                 deleteRepair(id);
             }));
-            rowWrap.addView(del);
+            actions.addView(del, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            rowWrap.addView(actions);
             list.addView(rowWrap);
         }
         cur.close();
@@ -1511,9 +1910,15 @@ public class MainActivity extends Activity {
     }
 
     private boolean setRepairStatus(int id, String status) {
-        Cursor cursor = db.rawQuery("SELECT secretRef FROM repairs WHERE id=?",
+        Cursor cursor = db.rawQuery("SELECT secretRef,status FROM repairs WHERE id=?",
                 new String[]{String.valueOf(id)});
-        String secretRef = cursor.moveToFirst() ? cursor.getString(0) : null;
+        if (!cursor.moveToFirst()) {
+            cursor.close();
+            toast("Repair job no longer exists");
+            return false;
+        }
+        String secretRef = cursor.getString(0);
+        String oldStatus = cursor.getString(1);
         cursor.close();
         if ("Delivered".equals(status) || "Cancelled".equals(status)) {
             if (secretRef != null) {
@@ -1526,6 +1931,7 @@ public class MainActivity extends Activity {
             }
             ContentValues values = new ContentValues();
             values.putNull("secretRef");
+            values.putNull("secretExpiresAt");
             values.put("status", status);
             if (db.update("repairs", values, "id=?", new String[]{String.valueOf(id)}) != 1) {
                 toast("Could not update repair status");
@@ -1537,6 +1943,14 @@ public class MainActivity extends Activity {
             if (db.update("repairs", values, "id=?", new String[]{String.valueOf(id)}) != 1) {
                 toast("Could not update repair status");
                 return false;
+            }
+        }
+        cancelRepairSecretExpiry(id, secretRef);
+        if (!status.equals(oldStatus)) {
+            try {
+                addRepairEvent(id, status, "Status changed");
+            } catch (Exception e) {
+                toast("Status updated, but repair history could not be saved: " + e.getMessage());
             }
         }
         showScreen("repair");
@@ -1560,6 +1974,7 @@ public class MainActivity extends Activity {
         db.beginTransaction();
         try {
             db.delete("repair_photos", "repairId=?", new String[]{String.valueOf(id)});
+            db.delete("repair_events", "repairId=?", new String[]{String.valueOf(id)});
             if (db.delete("repairs", "id=?", new String[]{String.valueOf(id)}) != 1) {
                 throw new Exception("Repair job no longer exists");
             }
@@ -1573,6 +1988,306 @@ public class MainActivity extends Activity {
         if (deleted) showScreen("repair");
     }
 
+    private void addRepairEvent(int repairId, String status, String note) {
+        ContentValues event = new ContentValues();
+        event.put("repairId", repairId);
+        event.put("date", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
+        event.put("status", status);
+        event.put("note", note);
+        if (db.insert("repair_events", null, event) == -1) {
+            throw new IllegalStateException("Could not save repair history");
+        }
+    }
+
+    private void scheduleRepairSecretExpiry(int repairId, String secretRef, String expiryDate) {
+        try {
+            RepairSecretExpiryReceiver.schedule(this, repairId, secretRef, expiryDate);
+        } catch (Exception e) {
+            toast("Access details saved, but expiry reminder could not be scheduled: " + e.getMessage());
+        }
+    }
+
+    private void cancelRepairSecretExpiry(int repairId, String secretRef) {
+        if (repairId < 1) return;
+        AlarmManager manager = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (manager != null) {
+            PendingIntent alarm = RepairSecretExpiryReceiver.pendingIntent(this, repairId, secretRef,
+                    PendingIntent.FLAG_NO_CREATE);
+            if (alarm != null) {
+                manager.cancel(alarm);
+                alarm.cancel();
+            }
+        }
+    }
+
+    private void expireRepairSecrets() {
+        Cursor cursor = db.rawQuery("SELECT id,secretRef,secretExpiresAt FROM repairs WHERE status='Pending' AND secretRef IS NOT NULL", null);
+        List<int[]> ids = new ArrayList<>();
+        List<String[]> values = new ArrayList<>();
+        while (cursor.moveToNext()) {
+            ids.add(new int[]{cursor.getInt(0)});
+            values.add(new String[]{cursor.getString(1), cursor.getString(2)});
+        }
+        cursor.close();
+        for (int i = 0; i < ids.size(); i++) {
+            int id = ids.get(i)[0];
+            String ref = values.get(i)[0];
+            String expiry = values.get(i)[1];
+            if (expiry == null || !isValidDate(expiry)) {
+                toast("Repair " + id + " has an invalid access-detail expiry date");
+                continue;
+            }
+            if (expiry.compareTo(today()) <= 0) {
+                try {
+                    repairSecretStore.delete(ref);
+                    ContentValues clear = new ContentValues();
+                    clear.putNull("secretRef");
+                    clear.putNull("secretExpiresAt");
+                    if (db.update("repairs", clear, "id=? AND secretRef=?",
+                            new String[]{String.valueOf(id), ref}) != 1) throw new Exception("Repair reference changed");
+                    cancelRepairSecretExpiry(id, ref);
+                    addRepairEvent(id, "Pending", "Access details expired and erased");
+                } catch (Exception e) {
+                    toast("Could not erase expired repair access details: " + e.getMessage());
+                }
+            } else {
+                scheduleRepairSecretExpiry(id, ref, expiry);
+            }
+        }
+    }
+
+    private void showRepairHistory(int repairId) {
+        Cursor cursor = db.rawQuery("SELECT date,status,note FROM repair_events WHERE repairId=? ORDER BY id DESC",
+                new String[]{String.valueOf(repairId)});
+        StringBuilder history = new StringBuilder();
+        while (cursor.moveToNext()) {
+            if (history.length() > 0) history.append("\n\n");
+            history.append(cursor.getString(0)).append(" · ").append(cursor.getString(1));
+            if (cursor.getString(2) != null) history.append("\n").append(cursor.getString(2));
+        }
+        cursor.close();
+        if (history.length() == 0) history.append("No repair events recorded yet.");
+        new AlertDialog.Builder(this).setTitle("Repair history").setMessage(history.toString())
+                .setPositiveButton("Close", null).show();
+    }
+
+    private void shareRepairStatus(int repairId) {
+        Cursor cursor = db.rawQuery("SELECT customer,phone,device,status,dueDate FROM repairs WHERE id=?",
+                new String[]{String.valueOf(repairId)});
+        if (!cursor.moveToFirst()) {
+            cursor.close();
+            toast("Repair job no longer exists");
+            return;
+        }
+        String customer = nz(cursor.getString(0), "Customer");
+        String phone = nz(cursor.getString(1), "");
+        String device = nz(cursor.getString(2), "device");
+        String status = nz(cursor.getString(3), "Pending");
+        String due = cursor.getString(4);
+        cursor.close();
+        String message = "Hello " + customer + ", your " + device + " repair is currently " + status
+                + (due == null || due.isEmpty() ? "." : ". Expected completion: " + due + ".");
+        Intent share = new Intent(Intent.ACTION_SEND);
+        share.setType("text/plain");
+        share.putExtra(Intent.EXTRA_TEXT, message);
+        if (!phone.isEmpty()) share.putExtra("address", phone);
+        startActivity(Intent.createChooser(share, "Preview and share customer update"));
+    }
+
+    private void shareSaleReceipt(int saleId) {
+        Cursor sale = db.rawQuery("SELECT date,customer,phone,pay,total FROM sales WHERE id=?",
+                new String[]{String.valueOf(saleId)});
+        if (!sale.moveToFirst()) {
+            sale.close();
+            toast("Sale no longer exists");
+            return;
+        }
+        List<String> lines = new ArrayList<>();
+        lines.add("Sale receipt");
+        lines.add("Date: " + nz(sale.getString(0), ""));
+        lines.add("Customer: " + nz(sale.getString(1), "Walk-in"));
+        lines.add("Phone: " + nz(sale.getString(2), ""));
+        lines.add("Payment: " + nz(sale.getString(3), "Cash"));
+        lines.add("");
+        Cursor items = db.rawQuery("SELECT name,imei,quantity,price FROM sale_items WHERE saleId=? ORDER BY id",
+                new String[]{String.valueOf(saleId)});
+        while (items.moveToNext()) {
+            lines.add(items.getString(0) + " × " + items.getInt(2) + "  " + money(items.getDouble(3)));
+            if (!nz(items.getString(1), "").isEmpty()) lines.add("IMEI: " + items.getString(1));
+        }
+        items.close();
+        lines.add("");
+        lines.add("Total: " + money(sale.getDouble(4)));
+        sale.close();
+        sharePdf("FixCare-sale-" + saleId, lines);
+    }
+
+    private void shareRepairReceipt(int repairId) {
+        Cursor repair = db.rawQuery("SELECT date,customer,phone,device,imei,issue,charge,status,dueDate,warrantyUntil,issues,checks FROM repairs WHERE id=?",
+                new String[]{String.valueOf(repairId)});
+        if (!repair.moveToFirst()) {
+            repair.close();
+            toast("Repair job no longer exists");
+            return;
+        }
+        List<String> lines = new ArrayList<>();
+        lines.add("Repair intake / receipt");
+        lines.add("Date: " + nz(repair.getString(0), ""));
+        lines.add("Customer: " + nz(repair.getString(1), "Walk-in"));
+        lines.add("Phone: " + nz(repair.getString(2), ""));
+        lines.add("Device: " + nz(repair.getString(3), "Device"));
+        lines.add("IMEI: " + nz(repair.getString(4), ""));
+        lines.add("Complaint: " + nz(repair.getString(5), ""));
+        lines.add("Status: " + nz(repair.getString(7), "Pending"));
+        lines.add("Service charge: " + money(repair.getDouble(6)));
+        if (!nz(repair.getString(8), "").isEmpty()) lines.add("Expected completion: " + repair.getString(8));
+        if (!nz(repair.getString(9), "").isEmpty()) lines.add("Warranty until: " + repair.getString(9));
+        JSONObject issues = parseJsonObject(repair.getString(10));
+        java.util.Iterator<String> issueKeys = issues.keys();
+        while (issueKeys.hasNext()) {
+            String key = issueKeys.next();
+            if (issues.optBoolean(key)) lines.add("Issue: " + key);
+        }
+        JSONObject checks = parseJsonObject(repair.getString(11));
+        java.util.Iterator<String> checkKeys = checks.keys();
+        while (checkKeys.hasNext()) {
+            String key = checkKeys.next();
+            String result = checks.optString(key, "Not checked");
+            if (!"Not checked".equals(result)) lines.add(key + ": " + result);
+        }
+        repair.close();
+        lines.add("");
+        lines.add("Device access codes are not included on receipts.");
+        sharePdf("FixCare-repair-" + repairId, lines);
+    }
+
+    private void sharePdf(String filename, List<String> lines) {
+        try {
+            File dir = new File(getCacheDir(), "receipts");
+            if (!dir.exists() && !dir.mkdirs()) throw new Exception("Cannot create receipt folder");
+            File file = new File(dir, filename + ".pdf");
+            PdfDocument document = new PdfDocument();
+            int pageNumber = 1;
+            int index = 0;
+            android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            paint.setTextSize(12);
+            while (index < lines.size()) {
+                PdfDocument.PageInfo pageInfo = new PdfDocument.PageInfo.Builder(595, 842, pageNumber++).create();
+                PdfDocument.Page page = document.startPage(pageInfo);
+                android.graphics.Canvas canvas = page.getCanvas();
+                paint.setColor(Color.BLACK);
+                int y = 52;
+                canvas.drawText(getSetting("shopName", "FixCare"), 40, y, paint);
+                y += 26;
+                int lineCount = 0;
+                while (index < lines.size() && lineCount < 50) {
+                    String line = lines.get(index++);
+                    for (int offset = 0; offset < line.length(); offset += 78) {
+                        if (lineCount >= 50) break;
+                        canvas.drawText(line.substring(offset, Math.min(line.length(), offset + 78)), 40, y, paint);
+                        y += 15;
+                        lineCount++;
+                    }
+                }
+                document.finishPage(page);
+            }
+            try (FileOutputStream output = new FileOutputStream(file)) {
+                document.writeTo(output);
+            } finally {
+                document.close();
+            }
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("application/pdf");
+            share.putExtra(Intent.EXTRA_STREAM, uri);
+            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(share, "Preview and share receipt"));
+        } catch (Exception e) {
+            toast("Could not create receipt PDF: " + e.getMessage());
+        }
+    }
+
+    private void showStockHistory(int productId) {
+        Cursor cursor = db.rawQuery("SELECT date,quantity,supplier,cost FROM stock_movements WHERE productId=? ORDER BY id DESC",
+                new String[]{String.valueOf(productId)});
+        StringBuilder text = new StringBuilder();
+        while (cursor.moveToNext()) {
+            if (text.length() > 0) text.append("\n");
+            text.append(cursor.getString(0)).append(" · +").append(cursor.getInt(1))
+                    .append(" · ").append(nz(cursor.getString(2), "Supplier not recorded"))
+                    .append(" · ").append(money(cursor.getDouble(3)));
+        }
+        cursor.close();
+        new AlertDialog.Builder(this).setTitle("Stock purchase history")
+                .setMessage(text.length() == 0 ? "No purchases recorded." : text.toString())
+                .setPositiveButton("Close", null).show();
+    }
+
+    private void startCsvExport(String type) {
+        pendingCsvType = type;
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("text/csv");
+            intent.putExtra(Intent.EXTRA_TITLE, "FixCare-" + type + "-" + today() + ".csv");
+            startActivityForResult(intent, REQ_CSV_EXPORT);
+        } catch (Exception e) {
+            pendingCsvType = null;
+            toast("CSV export is not available");
+        }
+    }
+
+    private void exportCsv(Uri uri, String type) {
+        String query;
+        switch (type) {
+            case "sales":
+                query = "SELECT id,date,customer,phone,pay,total,cost,profit FROM sales ORDER BY id";
+                break;
+            case "stock":
+                query = "SELECT id,name,type,cost,price,qty,minQty,supplier,imei,addedAt FROM products ORDER BY id";
+                break;
+            case "repairs":
+                query = "SELECT id,date,customer,phone,device,imei,issue,partsCost,charge,status,dueDate,warrantyUntil,consentAt FROM repairs ORDER BY id";
+                break;
+            case "expenses":
+                query = "SELECT id,date,desc,amount FROM expenses ORDER BY id";
+                break;
+            default:
+                toast("Unknown CSV export type");
+                return;
+        }
+        try (OutputStream output = getContentResolver().openOutputStream(uri);
+             BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(output, StandardCharsets.UTF_8))) {
+            if (output == null) throw new Exception("Cannot open export file");
+            Cursor cursor = db.rawQuery(query, null);
+            try {
+                for (int col = 0; col < cursor.getColumnCount(); col++) {
+                    if (col > 0) writer.write(",");
+                    writer.write(csvCell(cursor.getColumnName(col)));
+                }
+                writer.newLine();
+                while (cursor.moveToNext()) {
+                    for (int col = 0; col < cursor.getColumnCount(); col++) {
+                        if (col > 0) writer.write(",");
+                        writer.write(csvCell(cursor.isNull(col) ? "" : cursor.getString(col)));
+                    }
+                    writer.newLine();
+                }
+            } finally {
+                cursor.close();
+            }
+            writer.flush();
+            toast("CSV exported");
+        } catch (Exception e) {
+            toast("CSV export failed: " + e.getMessage());
+        }
+    }
+
+    private String csvCell(String value) {
+        String safe = value == null ? "" : value;
+        return "\"" + safe.replace("\"", "\"\"") + "\"";
+    }
+
     // ---------- STOCK ----------
     private void buildStock() {
         LinearLayout c = card();
@@ -1583,13 +2298,18 @@ public class MainActivity extends Activity {
         final EditText cost = in("Cost price", true);
         final EditText price = in("Selling price", true);
         final EditText qty = in("Quantity", true);
+        final EditText minQty = in("Alert when quantity reaches (0 disables)", true);
         qty.setText("1");
+        minQty.setText("0");
+        final EditText supplier = in("Supplier (optional)", false);
         final EditText imei = in("IMEI (optional)", false);
         c.addView(lbl("Name")); c.addView(name);
         c.addView(lbl("Type")); c.addView(type);
         c.addView(lbl("Cost Price")); c.addView(cost);
         c.addView(lbl("Selling Price")); c.addView(price);
         c.addView(lbl("Quantity")); c.addView(qty);
+        c.addView(lbl("Low-stock threshold")); c.addView(minQty);
+        c.addView(lbl("Supplier")); c.addView(supplier);
         c.addView(lbl("IMEI")); c.addView(imei);
         c.addView(scanBtn(imei));
         c.addView(lbl("Phone Photo"));
@@ -1622,7 +2342,8 @@ public class MainActivity extends Activity {
             if (nm.isEmpty()) { toast("Enter item name"); return; }
             double costValue = pd(cost), priceValue = pd(price);
             int quantityValue = quantity(qty);
-            if (Double.isNaN(costValue) || Double.isNaN(priceValue) || quantityValue == 0) {
+            int minimumValue = quantity(minQty);
+            if (Double.isNaN(costValue) || Double.isNaN(priceValue) || quantityValue == 0 || minimumValue < 0) {
                 toast("Enter valid non-negative prices and a positive whole-number quantity");
                 return;
             }
@@ -1632,12 +2353,29 @@ public class MainActivity extends Activity {
             cv.put("cost", costValue);
             cv.put("price", priceValue);
             cv.put("qty", quantityValue);
+            cv.put("minQty", minimumValue);
+            cv.put("supplier", supplier.getText().toString().trim());
             cv.put("imei", imei.getText().toString().trim());
             cv.put("addedAt", today());
             if (stockPhoto != null) cv.put("photo", stockPhoto);
-            if (db.insert("products", null, cv) == -1) {
-                toast("Could not add stock item");
+            db.beginTransaction();
+            long productId;
+            try {
+                productId = db.insert("products", null, cv);
+                if (productId == -1) throw new Exception("Could not add stock item");
+                ContentValues movement = new ContentValues();
+                movement.put("productId", productId);
+                movement.put("date", today());
+                movement.put("quantity", quantityValue);
+                movement.put("supplier", supplier.getText().toString().trim());
+                movement.put("cost", costValue);
+                if (db.insert("stock_movements", null, movement) == -1) throw new Exception("Could not save purchase history");
+                db.setTransactionSuccessful();
+            } catch (Exception e) {
+                toast(e.getMessage());
                 return;
+            } finally {
+                db.endTransaction();
             }
             stockPhoto = null;
             stockPhotoPreview = null;
@@ -1650,11 +2388,23 @@ public class MainActivity extends Activity {
         LinearLayout list = card();
         double invVal = sum("SELECT IFNULL(SUM(cost*qty),0) FROM products");
         list.addView(h("Stock  (" + money(invVal) + ")"));
-        Cursor cur = db.rawQuery("SELECT id,name,cost,price,qty,photo FROM products ORDER BY id DESC", null);
+        Cursor low = db.rawQuery("SELECT name,qty,minQty FROM products WHERE minQty>0 AND qty<=minQty ORDER BY qty ASC", null);
+        if (low.moveToFirst()) {
+            LinearLayout warning = card();
+            warning.addView(h("⚠ Low-stock alert"));
+            do {
+                warning.addView(muted(low.getString(0) + ": " + low.getInt(1) + " left (minimum " + low.getInt(2) + ")"));
+            } while (low.moveToNext());
+            content.addView(warning);
+        }
+        low.close();
+        Cursor cur = db.rawQuery("SELECT id,name,cost,price,qty,photo,minQty,supplier FROM products ORDER BY id DESC", null);
         int n = 0;
         while (cur.moveToNext()) {
             n++;
             final int id = cur.getInt(0);
+            final String productName = cur.getString(1);
+            final String productSupplier = nz(cur.getString(7), "");
             LinearLayout rowWrap = new LinearLayout(this);
             rowWrap.setOrientation(LinearLayout.HORIZONTAL);
             rowWrap.setGravity(Gravity.CENTER_VERTICAL);
@@ -1664,8 +2414,11 @@ public class MainActivity extends Activity {
             t.setText(cur.getString(1));
             t.setTextSize(14); t.setTypeface(null, Typeface.BOLD); t.setTextColor(TXT);
             TextView s = new TextView(this);
-            s.setText(money(cur.getDouble(2)) + " \u2192 " + money(cur.getDouble(3)) + " \u2022 Qty " + cur.getInt(4));
-            s.setTextSize(12); s.setTextColor(MUT);
+            int currentQty = cur.getInt(4);
+            int threshold = cur.getInt(6);
+            s.setText(money(cur.getDouble(2)) + " \u2192 " + money(cur.getDouble(3)) + " \u2022 Qty " + currentQty
+                    + (threshold > 0 && currentQty <= threshold ? " · LOW STOCK" : ""));
+            s.setTextSize(12); s.setTextColor(threshold > 0 && currentQty <= threshold ? DANGER : MUT);
             tx.addView(t); tx.addView(s);
             byte[] photo = cur.getBlob(5);
             if (photo != null && photo.length > 0) {
@@ -1678,11 +2431,20 @@ public class MainActivity extends Activity {
                 rowWrap.addView(thumbnail, 0, thumbnailParams);
             }
             rowWrap.addView(tx, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            TextView restock = btn("+", PRI);
+            restock.setContentDescription("Restock " + productName);
+            restock.setOnClickListener(v -> showRestockDialog(id, productName, productSupplier));
+            rowWrap.addView(restock);
+            TextView purchaseHistory = btn("Purchases", Color.parseColor("#e2e8f0"));
+            purchaseHistory.setTextColor(TXT);
+            purchaseHistory.setOnClickListener(v -> showStockHistory(id));
+            rowWrap.addView(purchaseHistory);
             TextView del = new TextView(this);
             del.setText("\uD83D\uDDD1");
             del.setBackground(rounded(Color.parseColor("#fee2e2"), 8));
             del.setPadding(dp(10), dp(6), dp(10), dp(6));
             del.setOnClickListener(v -> confirm("Delete this item?", () -> {
+                db.delete("stock_movements", "productId=?", new String[]{String.valueOf(id)});
                 db.delete("products", "id=?", new String[]{String.valueOf(id)});
                 showScreen("stock");
             }));
@@ -1692,6 +2454,55 @@ public class MainActivity extends Activity {
         cur.close();
         if (n == 0) list.addView(muted("No items in stock"));
         content.addView(list);
+    }
+
+    private void showRestockDialog(int productId, String name, String savedSupplier) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(8), dp(18), 0);
+        EditText quantity = in("Quantity received", true);
+        EditText cost = in("Purchase cost per item", true);
+        EditText supplier = in("Supplier", false);
+        supplier.setText(nz(savedSupplier, ""));
+        form.addView(quantity);
+        form.addView(cost);
+        form.addView(supplier);
+        new AlertDialog.Builder(this).setTitle("Restock " + name).setView(form)
+                .setPositiveButton("Save purchase", (dialog, which) -> {
+                    int count = quantity(quantity);
+                    double unitCost = pd(cost);
+                    if (count < 1 || Double.isNaN(unitCost)) {
+                        toast("Enter a positive quantity and valid purchase cost");
+                        return;
+                    }
+                    db.beginTransaction();
+                    try {
+                        android.database.sqlite.SQLiteStatement update = db.compileStatement(
+                                "UPDATE products SET qty=qty+?,cost=?,supplier=? WHERE id=?");
+                        update.bindLong(1, count);
+                        update.bindDouble(2, unitCost);
+                        update.bindString(3, supplier.getText().toString().trim());
+                        update.bindLong(4, productId);
+                        int changed = update.executeUpdateDelete();
+                        update.close();
+                        if (changed != 1) throw new Exception("Stock item no longer exists");
+                        ContentValues movement = new ContentValues();
+                        movement.put("productId", productId);
+                        movement.put("date", today());
+                        movement.put("quantity", count);
+                        movement.put("supplier", supplier.getText().toString().trim());
+                        movement.put("cost", unitCost);
+                        if (db.insert("stock_movements", null, movement) == -1) throw new Exception("Could not save purchase history");
+                        db.setTransactionSuccessful();
+                    } catch (Exception e) {
+                        toast("Restock failed: " + e.getMessage());
+                        return;
+                    } finally {
+                        db.endTransaction();
+                    }
+                    toast("Stock quantity updated");
+                    showScreen("stock");
+                }).setNegativeButton("Cancel", null).show();
     }
 
     // ---------- MORE ----------
@@ -1772,6 +2583,30 @@ public class MainActivity extends Activity {
         xc.close();
         if (en == 0) ec.addView(muted("No expenses"));
         content.addView(ec);
+
+        LinearLayout accountCard = card();
+        accountCard.addView(h("Local accounts & app lock"));
+        accountCard.addView(muted("User accounts stay on this device. Owner can add/remove accounts and reset passwords; technicians can access Repairs, cashiers can access Sale and Stock. The app asks you to sign in again after 30 seconds in the background."));
+        TextView usersButton = btn("Manage users and roles", INFO);
+        usersButton.setOnClickListener(v -> showUserManager());
+        accountCard.addView(usersButton);
+        CheckBox biometric = new CheckBox(this);
+        biometric.setText("Offer biometric unlock (Android 9+; password remains available)");
+        biometric.setChecked(getSetting("biometricUnlock", "false").equals("true"));
+        biometric.setOnCheckedChangeListener((button, checked) ->
+                setSetting("biometricUnlock", String.valueOf(checked)));
+        accountCard.addView(biometric);
+        accountCard.addView(muted("Multiple-device cloud sync is intentionally not enabled; it requires selecting and configuring a secure backend."));
+        content.addView(accountCard);
+
+        LinearLayout exportCard = card();
+        exportCard.addView(h("CSV exports"));
+        Spinner exportType = spinner(new String[]{"sales", "stock", "repairs", "expenses"});
+        exportCard.addView(exportType);
+        TextView export = btn("Export selected CSV", INFO);
+        export.setOnClickListener(v -> startCsvExport(exportType.getSelectedItem().toString()));
+        exportCard.addView(export);
+        content.addView(exportCard);
 
         LinearLayout aiCard = card();
         aiCard.addView(h("\u2728 AI Business Assistant"));
@@ -1870,8 +2705,10 @@ public class MainActivity extends Activity {
             db.execSQL("DELETE FROM sales");
             db.execSQL("DELETE FROM sale_items");
             db.execSQL("DELETE FROM repair_photos");
+            db.execSQL("DELETE FROM repair_events");
             db.execSQL("DELETE FROM repairs");
             db.execSQL("DELETE FROM expenses");
+            db.execSQL("DELETE FROM stock_movements");
             db.execSQL("DELETE FROM products");
             db.execSQL("DELETE FROM ledger");
             aiChat.clear();
@@ -1968,8 +2805,7 @@ public class MainActivity extends Activity {
                 return;
             }
             AiProvider provider = providers.get(Math.max(0, providerSpinner.getSelectedItemPosition()));
-            confirm("This sends POS text records, including customer details and IMEIs, to "
-                    + provider.name + ". Continue?", () -> {
+            confirm(aiConsentSummary(provider), () -> {
                 send.setEnabled(false);
                 progress.setText("Connecting to provider...");
                 requestAiQuestion(provider, question, false, () -> {
@@ -2048,6 +2884,26 @@ public class MainActivity extends Activity {
         providerCard.addView(manage);
         content.addView(providerCard);
 
+        LinearLayout privacyCard = card();
+        privacyCard.addView(h("AI data controls"));
+        privacyCard.addView(muted("Choose which local record categories may be included in the AI context. Customer names, phone numbers, IMEIs, and consent names are redacted by default."));
+        addAiPrivacyOption(privacyCard, "stock", "Stock");
+        addAiPrivacyOption(privacyCard, "sales", "Sales");
+        addAiPrivacyOption(privacyCard, "repairs", "Repairs");
+        addAiPrivacyOption(privacyCard, "expenses", "Expenses");
+        addAiPrivacyOption(privacyCard, "ledger", "Ledger");
+        CheckBox redact = new CheckBox(this);
+        redact.setText("Redact customer name, phone, IMEI, consent name");
+        redact.setChecked(getSetting("aiRedact", "true").equals("true"));
+        redact.setOnCheckedChangeListener((button, checked) -> setSetting("aiRedact", String.valueOf(checked)));
+        privacyCard.addView(redact);
+        CheckBox spoken = new CheckBox(this);
+        spoken.setText("Read AI replies aloud");
+        spoken.setChecked(getSetting("aiSpeak", "false").equals("true"));
+        spoken.setOnCheckedChangeListener((button, checked) -> setSetting("aiSpeak", String.valueOf(checked)));
+        privacyCard.addView(spoken);
+        content.addView(privacyCard);
+
         LinearLayout chatCard = card();
         chatCard.addView(h("Chat"));
         aiMessagesView = new LinearLayout(this);
@@ -2079,8 +2935,7 @@ public class MainActivity extends Activity {
                 return;
             }
             AiProvider provider = providers.get(Math.max(0, providerSpinnerIndex(providers)));
-            confirm("This sends all POS text records, including customer names, phone numbers, and IMEIs, to "
-                    + provider.name + ". Continue?", () -> sendAiQuestion(provider, question));
+            confirm(aiConsentSummary(provider), () -> sendAiQuestion(provider, question));
         });
         chatCard.addView(send);
         TextView clearChat = btn("Clear Chat", Color.parseColor("#e2e8f0"));
@@ -2110,6 +2965,30 @@ public class MainActivity extends Activity {
         return 0;
     }
 
+    private void addAiPrivacyOption(LinearLayout card, String key, String label) {
+        CheckBox check = new CheckBox(this);
+        check.setText(label);
+        check.setChecked(getSetting("aiCategory_" + key, "true").equals("true"));
+        check.setOnCheckedChangeListener((button, checked) ->
+                setSetting("aiCategory_" + key, String.valueOf(checked)));
+        card.addView(check);
+    }
+
+    private java.util.Set<String> selectedAiCategories() {
+        java.util.Set<String> selected = new java.util.HashSet<>();
+        for (String category : new String[]{"stock", "sales", "repairs", "expenses", "ledger"}) {
+            if (getSetting("aiCategory_" + category, "true").equals("true")) selected.add(category);
+        }
+        return selected;
+    }
+
+    private String aiConsentSummary(AiProvider provider) {
+        java.util.Set<String> categories = selectedAiCategories();
+        return "Send this question and " + (categories.isEmpty() ? "no POS records" : categories)
+                + (getSetting("aiRedact", "true").equals("true") ? " (customer details redacted)" : "")
+                + " to " + provider.name + "?";
+    }
+
     private void addAiMessage(AiMessage message) {
         addAiMessageTo(aiMessagesView, message);
     }
@@ -2135,16 +3014,22 @@ public class MainActivity extends Activity {
 
     private void requestAiQuestion(AiProvider provider, String question, boolean refreshScreen, Runnable onFinished) {
         aiChat.add(new AiMessage("user", question));
-        List<AiMessage> history = new ArrayList<>(aiChat);
+        List<AiMessage> history = new ArrayList<>();
+        history.add(new AiMessage("user", question));
+        java.util.Set<String> categories = new java.util.HashSet<>(selectedAiCategories());
+        boolean redact = getSetting("aiRedact", "true").equals("true");
         aiRequestInProgress = true;
         if (refreshScreen) showScreen("ai");
         aiExecutor.execute(() -> {
             try {
-                String context = AiContextBuilder.build(db);
+                String context = AiContextBuilder.build(db, categories, redact);
                 String answer = AiClient.chat(provider, history, context);
                 mainHandler.post(() -> {
                     aiChat.add(new AiMessage("assistant", answer));
                     aiRequestInProgress = false;
+                    if (getSetting("aiSpeak", "false").equals("true") && ttsReady && textToSpeech != null) {
+                        textToSpeech.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "fixcare-ai-reply");
+                    }
                     if (refreshScreen) showScreen("ai");
                     if (onFinished != null) onFinished.run();
                 });
@@ -2574,13 +3459,46 @@ public class MainActivity extends Activity {
 
     // ---------- BACKUP / RESTORE (phone-to-phone) ----------
     private void startBackup() {
+        requestBackupPassword();
+    }
+
+    private void requestBackupPassword() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(8), dp(18), dp(4));
+        EditText password = in("Backup password (8+ characters)", false);
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setSaveEnabled(false);
+        EditText confirmPassword = in("Confirm backup password", false);
+        confirmPassword.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        confirmPassword.setSaveEnabled(false);
+        form.addView(password);
+        form.addView(confirmPassword);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Create encrypted backup")
+                .setMessage("Remember this password. It cannot be recovered if lost.")
+                .setView(form).setPositiveButton("Continue", null).setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String value = password.getText().toString();
+            if (value.length() < 8 || !value.equals(confirmPassword.getText().toString())) {
+                toast("Use matching passwords with at least 8 characters");
+                return;
+            }
+            pendingBackupPassword = value.toCharArray();
+            dialog.dismiss();
+            createBackupDocument();
+        }));
+        dialog.show();
+    }
+
+    private void createBackupDocument() {
         try {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("application/octet-stream");
-            i.putExtra(Intent.EXTRA_TITLE, "FixCare-backup-" + today() + ".db");
+            i.putExtra(Intent.EXTRA_TITLE, "FixCare-backup-" + today() + ".fcbk");
             startActivityForResult(i, REQ_BACKUP_OUT);
         } catch (Exception e) {
+            clearPendingBackupPassword();
             toast("Backup not supported on this device");
         }
     }
@@ -2597,27 +3515,54 @@ public class MainActivity extends Activity {
     }
 
     private void doExport(Uri out) {
+        char[] password = pendingBackupPassword;
+        pendingBackupPassword = null;
+        if (password == null || password.length < 8) {
+            toast("Backup password is missing");
+            return;
+        }
         try {
+            Cursor checkpoint = db.rawQuery("PRAGMA wal_checkpoint(FULL)", null);
+            checkpoint.close();
             db.close();
             File dbFile = getDatabasePath("fixcare.db");
-            InputStream in = new FileInputStream(dbFile);
-            OutputStream os = getContentResolver().openOutputStream(out);
-            if (os == null) throw new Exception("Cannot open output");
-            byte[] buf = new byte[8192];
-            int len;
-            while ((len = in.read(buf)) > 0) os.write(buf, 0, len);
-            in.close();
-            os.flush();
-            os.close();
-            db = new DbHelper(this).getWritableDatabase();
-            toast("Backup saved \u2713");
+            try (InputStream in = new FileInputStream(dbFile);
+                 OutputStream os = getContentResolver().openOutputStream(out)) {
+                if (os == null) throw new Exception("Cannot open output");
+                EncryptedBackup.encrypt(in, os, password);
+            }
+            reopenDatabase();
+            toast("Encrypted backup saved \u2713");
         } catch (Exception e) {
-            db = new DbHelper(this).getWritableDatabase();
+            reopenDatabase();
             toast("Backup failed: " + e.getMessage());
+        } finally {
+            java.util.Arrays.fill(password, '\0');
         }
     }
 
-    private void doImport(Uri src) {
+    private void requestRestorePassword(Uri src) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(8), dp(18), dp(4));
+        EditText password = in("Backup password (leave blank for older unencrypted backups)", false);
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setSaveEnabled(false);
+        form.addView(password);
+        new AlertDialog.Builder(this).setTitle("Restore backup")
+                .setMessage("Encrypted backups require the password used during export.")
+                .setView(form).setPositiveButton("Continue", (dialog, which) -> {
+                    final char[] enteredPassword = password.getText().toString().toCharArray();
+                    AlertDialog confirmation = new AlertDialog.Builder(this)
+                            .setMessage("Restore this backup? Current data will be replaced.")
+                            .setPositiveButton("Restore", (d, w) -> doImport(src, enteredPassword))
+                            .setNegativeButton("Cancel", null).create();
+                    confirmation.setOnDismissListener(ignored -> java.util.Arrays.fill(enteredPassword, '\0'));
+                    confirmation.show();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void doImport(Uri src, char[] password) {
         File dbFile = getDatabasePath("fixcare.db");
         File tempFile = new File(dbFile.getPath() + ".restore.tmp");
         File previousFile = new File(dbFile.getPath() + ".restore.previous");
@@ -2626,9 +3571,7 @@ public class MainActivity extends Activity {
             try (InputStream in = getContentResolver().openInputStream(src);
                  FileOutputStream out = new FileOutputStream(tempFile)) {
                 if (in == null) throw new Exception("Cannot open backup file");
-                byte[] buffer = new byte[8192];
-                int count;
-                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                EncryptedBackup.decryptOrCopy(in, out, password == null ? new char[0] : password);
                 out.getFD().sync();
             }
             validateBackup(tempFile);
@@ -2645,7 +3588,7 @@ public class MainActivity extends Activity {
                 throw new Exception("Could not install restored database");
             }
             try {
-                db = new DbHelper(this).getWritableDatabase();
+                reopenDatabase();
             } catch (Exception upgradeError) {
                 if (db != null) {
                     db.close();
@@ -2656,7 +3599,7 @@ public class MainActivity extends Activity {
                 if (previousFile.exists() && !previousFile.renameTo(dbFile)) {
                     throw new Exception("Backup migration failed and the previous database could not be restored", upgradeError);
                 }
-                db = new DbHelper(this).getWritableDatabase();
+                reopenDatabase();
                 throw upgradeError;
             }
             if (previousFile.exists() && !previousFile.delete()) {
@@ -2664,19 +3607,27 @@ public class MainActivity extends Activity {
             }
             loadSettingsHeader();
             try {
+                ContentValues clearSecrets = new ContentValues();
+                clearSecrets.putNull("secretRef");
+                clearSecrets.putNull("secretExpiresAt");
+                db.update("repairs", clearSecrets, null, null);
                 repairSecretStore.clearAll();
                 toast("Restore complete \u2713. Repair access details are not included in backups.");
             } catch (Exception e) {
                 toast("Restore complete, but stored repair access details could not be erased: " + e.getMessage());
             }
-            showScreen("more");
+            currentUser = null;
+            biometricUser = null;
+            updateRoleUi();
+            showScreen("home");
+            showLogin();
         } catch (Exception e) {
             if (db == null) {
                 if (!dbFile.exists() && previousFile.exists() && !previousFile.renameTo(dbFile)) {
                     toast("Restore failed and the previous database could not be restored");
                     return;
                 }
-                if (dbFile.exists()) db = new DbHelper(this).getWritableDatabase();
+                if (dbFile.exists()) reopenDatabase();
             }
             if (db == null) {
                 toast("Restore failed; database file is unavailable");
@@ -2686,6 +3637,11 @@ public class MainActivity extends Activity {
         } finally {
             if (tempFile.exists()) tempFile.delete();
         }
+    }
+
+    private void clearPendingBackupPassword() {
+        if (pendingBackupPassword != null) java.util.Arrays.fill(pendingBackupPassword, '\0');
+        pendingBackupPassword = null;
     }
 
     private void validateBackup(File backup) throws Exception {
@@ -2770,12 +3726,20 @@ public class MainActivity extends Activity {
         }
         if (requestCode == REQ_BACKUP_OUT) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) doExport(data.getData());
+            else clearPendingBackupPassword();
             return;
         }
         if (requestCode == REQ_BACKUP_IN) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                final Uri src = data.getData();
-                confirm("Restore this backup? Current data will be replaced.", () -> doImport(src));
+                requestRestorePassword(data.getData());
+            }
+            return;
+        }
+        if (requestCode == REQ_CSV_EXPORT) {
+            String type = pendingCsvType;
+            pendingCsvType = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && type != null) {
+                exportCsv(data.getData(), type);
             }
             return;
         }
@@ -2784,7 +3748,8 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (!"home".equals(screen)) {
-            showScreen("home");
+            if (canOpenScreen("home")) showScreen("home");
+            else super.onBackPressed();
         } else {
             super.onBackPressed();
         }
@@ -2793,6 +3758,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         aiExecutor.shutdownNow();
+        if (textToSpeech != null) {
+            textToSpeech.stop();
+            textToSpeech.shutdown();
+        }
         super.onDestroy();
     }
 }

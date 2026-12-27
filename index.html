@@ -135,7 +135,7 @@
         <h1>ഉപയോഗ ഗൈഡും ഫീച്ചർ റിവ്യൂവും</h1>
         <p>ഇപ്പോൾ app-ൽ എന്തൊക്കെ ചെയ്യാം, എവിടെ നിന്ന് തുടങ്ങാം, അടുത്തതായി എന്ത് ചേർക്കണം എന്ന് പരിശോധിക്കാൻ.</p>
       </div>
-      <span class="version">Android · v1.3</span>
+      <span class="version">Android · v1.4</span>
     </div>
   </header>
 
@@ -147,7 +147,7 @@
         <article><strong>Business tools</strong><span>Reports, ledger, backup, configurable AI</span></article>
       </div>
       <div class="notice">
-        <strong>ഡാറ്റയുടെ സ്ഥിതി:</strong> app പ്രധാനമായും ഫോണിലെ SQLite-ലാണ് ഡാറ്റ സൂക്ഷിക്കുന്നത്. Cloud sync/login നിലവിലെ build-ൽ ഇല്ല. Repair access details മാത്രം വേറെ encrypted, non-backup storage-ലാണ്.
+        <strong>ഡാറ്റയുടെ സ്ഥിതി:</strong> app-ിൽ login/roles ഉണ്ട്, പക്ഷേ എല്ലാ user accounts-ും business data-യും ഈ ഫോണിലെ SQLite-ലാണ്. Cloud sync ഇപ്പോൾ ചേർത്തിട്ടില്ല. Repair access details വേറെ encrypted, non-backup storage-ലാണ്.
       </div>
     </section>
 
@@ -221,31 +221,43 @@
             <li>സ്ഥിരീകരിച്ചാൽ POS-ിലെ text records provider-ലേക്ക് അയയ്ക്കും; ചിത്രങ്ങളും repair access details-ഉം അയക്കില്ല.</li>
           </ul>
         </article>
+        <article class="card">
+          <span class="tag">ഉണ്ട് · Accounts & security</span>
+          <h3>Login, roles, lock, exports</h3>
+          <ul>
+            <li>ആദ്യമായി Owner account സൃഷ്ടിക്കുക; തുടർന്ന് More-ൽ നിന്ന് Technician/Cashier ചേർക്കുക. Technician-ന് Repair; Cashier-ന് Sale/Stock; Owner-ന് എല്ലാ വിഭാഗങ്ങളും.</li>
+            <li>Passwords salted PBKDF2 hash ആയി സൂക്ഷിക്കുന്നു. Owner user management-ൽ നിന്ന് password മാറ്റുകയോ user നീക്കുകയോ ചെയ്യാം.</li>
+            <li>App 30 seconds background-ൽ കഴിഞ്ഞാൽ lock ചെയ്യും. More-ൽ biometric unlock on ചെയ്താൽ, മുമ്പ് sign-in ചെയ്ത user-നെ Android 9+ device biometrics ഉപയോഗിച്ച് വീണ്ടും തുറക്കാം.</li>
+            <li>More → CSV exports വഴി Sales, Stock, Repairs, Expenses export ചെയ്യുക.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="tag">ഉണ്ട് · Secure backup & receipts</span>
+          <h3>Encrypted backup, PDF receipts</h3>
+          <ul>
+            <li>Backup export ചെയ്യുമ്പോൾ password നിശ്ചയിക്കുക. AES-GCM encrypted file restore ചെയ്യാൻ അതേ password വേണം; password മറന്നാൽ backup തിരിച്ചെടുക്കാനാവില്ല.</li>
+            <li>Android automatic backup disabled ആണ്; data transfer ചെയ്യാൻ encrypted Backup / Restore ഉപയോഗിക്കുക.</li>
+            <li>Sale List, Repair List-ൽ Receipt അമർത്തി PDF തുറക്കുകയോ share chooser വഴി അയക്കുകയോ ചെയ്യാം.</li>
+            <li>Repair due date/warranty തീയതി, status timeline, customer update message preview/share എന്നിവ Repair List-ൽ.</li>
+            <li>Stock item ചേർക്കുമ്പോൾ minimum quantity/supplier നൽകാം; stock alert-ും purchase history-യും കാണാം.</li>
+          </ul>
+        </article>
       </div>
     </section>
 
     <section>
       <div class="section-heading">
         <div>
-          <h2>അടുത്തതായി ചേർക്കേണ്ടതുണ്ടോ? — പരിശോധിക്കുക</h2>
-          <p class="hint">ഇവ ഇപ്പോഴത്തെ app-ിൽ ഇല്ലാത്തതോ കൂടുതൽ ശക്തമാക്കാവുന്നതോ ആയ സാധ്യതകളാണ്. ആവശ്യമുള്ളവ tick ചെയ്യുക.</p>
+          <h2>ഇനിയും പരിഗണിക്കാനുള്ളത്</h2>
+          <p class="hint">മുൻ checklist-ിലെ ഭൂരിഭാഗവും ചേർത്തു. താഴെയുള്ള cloud sync ആണ് ഇപ്പോഴും deferred; ആവശ്യമായ മറ്റു നിർദ്ദേശങ്ങൾ ചേർക്കാം.</p>
         </div>
         <div class="counter" id="selectedCount" aria-live="polite">0 തിരഞ്ഞെടുത്തു</div>
       </div>
       <div class="check-panel">
         <div class="check-list" id="suggestions">
-          <label class="check-item"><input type="checkbox" data-id="login"><span><b>Login / user roles</b><small>Owner, technician, cashier access വേർതിരിക്കുക; ഇപ്പോൾ account/role സംവിധാനമില്ല.</small></span></label>
-          <label class="check-item"><input type="checkbox" data-id="cloud"><span><b>Cloud sync / multiple devices</b><small>ഫോണുകൾക്കിടയിൽ live sync, remote backup, conflict handling.</small></span></label>
-          <label class="check-item"><input type="checkbox" data-id="invoice"><span><b>Invoice / receipt PDF & share</b><small>Sale/repair receipt print, PDF, WhatsApp share.</small></span></label>
-          <label class="check-item"><input type="checkbox" data-id="low-stock"><span><b>Low-stock & reorder alerts</b><small>Minimum quantity, supplier, purchase history, reorder reminder.</small></span></label>
-          <label class="check-item"><input type="checkbox" data-id="repair-history"><span><b>Repair history & customer updates</b><small>Status timeline, warranty, due date, customer notification.</small></span></label>
-          <label class="check-item"><input type="checkbox" data-id="consent"><span><b>Customer consent record</b><small>Credential permission checkbox-ിന് പുറമേ consent timestamp/signature രേഖപ്പെടുത്തുക.</small></span></label>
-          <label class="check-item"><input type="checkbox" data-id="secret-expiry"><span><b>Pending repair secret expiry</b><small>ദീർഘകാലം Pending ആയാൽ PIN/pattern സ്വയം മായ്ക്കുക അല്ലെങ്കിൽ reminder നൽകുക.</small></span></label>
-          <label class="check-item"><input type="checkbox" data-id="backup-encryption"><span><b>Encrypted backup</b><small>Database backup-ിന് password/encryption അല്ലെങ്കിൽ selective export.</small></span></label>
-          <label class="check-item"><input type="checkbox" data-id="ai-privacy"><span><b>AI data controls</b><small>AI-യിലേക്ക് അയയ്ക്കുന്ന വിഭാഗങ്ങൾ തിരഞ്ഞെടുക്കുക; customer data redact ചെയ്യുക.</small></span></label>
-          <label class="check-item"><input type="checkbox" data-id="voice"><span><b>AI spoken replies</b><small>ഇപ്പോൾ voice-to-text input മാത്രം; AI മറുപടി ശബ്ദമായി വായിക്കുന്ന option വേണമോ?</small></span></label>
-          <label class="check-item"><input type="checkbox" data-id="export"><span><b>CSV / Excel export</b><small>Sales, stock, repairs, expenses reports export ചെയ്യുക.</small></span></label>
-          <label class="check-item"><input type="checkbox" data-id="app-lock"><span><b>App lock / biometric</b><small>ഫോൺ കൈമാറുമ്പോൾ business/customer records സംരക്ഷിക്കാൻ.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="cloud"><span><b>Cloud sync / multiple devices (deferred)</b><small>Backend/provider, user authentication scope, data residency, costs, and conflict handling need agreement and configuration. Current accounts are local only.</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="notifications"><span><b>Scheduled low-stock reminders</b><small>ഇപ്പോൾ Home/Stock തുറക്കുമ്പോൾ alert; background notification/reorder reminder വേണോ?</small></span></label>
+          <label class="check-item"><input type="checkbox" data-id="extra-feature"><span><b>മറ്റൊരു workflow improvement</b><small>നിങ്ങളുടെ shop-ന്റെ പ്രത്യേക ആവശ്യങ്ങൾ കുറിക്കുക.</small></span></label>
         </div>
         <p class="privacy">Tick ചെയ്തവയും സ്വന്തം നിർദ്ദേശങ്ങളും ഈ browser-ൽ മാത്രം save ചെയ്യും (localStorage); server-ലേക്ക് അയയ്ക്കില്ല. വേറെ browser/device ഉപയോഗിച്ചാൽ വീണ്ടും tick ചെയ്യണം.</p>
         <div class="custom-row">
