@@ -1,0 +1,1258 @@
+package com.fixcare.pos;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ContentValues;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup.LayoutParams;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.MediaStore;
+import androidx.core.content.FileProvider;
+import com.google.mlkit.vision.barcode.BarcodeScanner;
+import com.google.mlkit.vision.barcode.BarcodeScanning;
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.common.InputImage;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+public class MainActivity extends Activity {
+
+    private SQLiteDatabase db;
+    private LinearLayout content;
+    private TextView headerSub;
+    private final List<TextView[]> navViews = new ArrayList<>(); // [icon,label]
+    private final String[] navKeys = {"home", "sale", "repair", "stock", "ledger", "more"};
+    private String screen = "home";
+
+    // theme colors
+    private final int PRI = Color.rgb(15, 157, 118);
+    private final int PRI_D = Color.rgb(11, 125, 93);
+    private final int TXT = Color.rgb(15, 23, 42);
+    private final int MUT = Color.rgb(100, 116, 139);
+    private final int BG = Color.rgb(238, 242, 246);
+    private final int LINE = Color.rgb(226, 232, 240);
+    private final int DANGER = Color.rgb(239, 68, 68);
+    private final int INFO = Color.rgb(59, 130, 246);
+    private final int WARN = Color.rgb(245, 158, 11);
+    private final int GREEN = Color.rgb(22, 163, 74);
+
+    // sale rows
+    private final List<SaleRow> saleRows = new ArrayList<>();
+    private LinearLayout saleBox;
+
+    // report period
+    private String reportPeriod = "month";
+    private TextView reportView;
+
+    // ledger (കണക്ക് book) filter: all / recv / give
+    private String ledgerFilter = "all";
+
+    private static class SaleRow {
+        EditText name, imei, cost, price;
+    }
+
+    // backup / scan request state
+    private static final int REQ_BACKUP_OUT = 11;
+    private static final int REQ_BACKUP_IN = 12;
+    private static final int REQ_SCAN = 13;
+    private Uri scanPhotoUri;
+    private EditText scanTarget;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        db = new DbHelper(this).getWritableDatabase();
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+
+        // header
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(PRI_D);
+        header.setPadding(dp(16), dp(14), dp(12), dp(14));
+
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("FixCare");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(20);
+        title.setTypeface(null, Typeface.BOLD);
+        headerSub = new TextView(this);
+        headerSub.setTextColor(Color.parseColor("#c9f0e4"));
+        headerSub.setTextSize(11);
+        titles.addView(title);
+        titles.addView(headerSub);
+        header.addView(titles, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView gear = new TextView(this);
+        gear.setText("\u2699");
+        gear.setTextColor(Color.WHITE);
+        gear.setTextSize(22);
+        gear.setPadding(dp(12), 0, dp(4), 0);
+        gear.setOnClickListener(v -> showScreen("more"));
+        header.addView(gear);
+        root.addView(header, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+        // scroll content
+        ScrollView sv = new ScrollView(this);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(14), dp(14), dp(14), dp(14));
+        sv.addView(content);
+        root.addView(sv, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // bottom nav
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setBackgroundColor(Color.WHITE);
+        nav.setPadding(dp(4), dp(6), dp(4), dp(6));
+        String[] icons = {"\uD83C\uDFE0", "\uD83D\uDED2", "\uD83D\uDD27", "\uD83D\uDCE6", "\uD83D\uDCD2", "\u22EF"};
+        String[] labels = {"Home", "Sale", "Repair", "Stock", "Book", "More"};
+        for (int i = 0; i < navKeys.length; i++) {
+            final String key = navKeys[i];
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(4), dp(6), dp(4), dp(6));
+            TextView ic = new TextView(this);
+            ic.setText(icons[i]);
+            ic.setTextSize(20);
+            ic.setGravity(Gravity.CENTER);
+            TextView lb = new TextView(this);
+            lb.setText(labels[i]);
+            lb.setTextSize(10);
+            lb.setGravity(Gravity.CENTER);
+            item.addView(ic);
+            item.addView(lb);
+            item.setOnClickListener(v -> showScreen(key));
+            nav.addView(item, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            navViews.add(new TextView[]{ic, lb});
+        }
+        root.addView(nav, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+        setContentView(root);
+        loadSettingsHeader();
+        showScreen("home");
+    }
+
+    // ---------- helpers ----------
+    private int dp(int v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radius));
+        return g;
+    }
+
+    private String today() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+
+    private String money(double v) {
+        String s = (v == Math.floor(v)) ? String.format(Locale.US, "%,.0f", v) : String.format(Locale.US, "%,.2f", v);
+        return "\u20b9" + s;
+    }
+
+    private double pd(EditText e) {
+        try {
+            String s = e.getText().toString().trim();
+            return s.isEmpty() ? 0 : Double.parseDouble(s);
+        } catch (Exception ex) {
+            return 0;
+        }
+    }
+
+    private void toast(String m) {
+        Toast.makeText(this, m, Toast.LENGTH_SHORT).show();
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(rounded(Color.WHITE, 16));
+        c.setElevation(dp(1));
+        c.setPadding(dp(14), dp(14), dp(14), dp(14));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        p.bottomMargin = dp(14);
+        c.setLayoutParams(p);
+        return c;
+    }
+
+    private TextView h(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(15);
+        t.setTextColor(TXT);
+        t.setTypeface(null, Typeface.BOLD);
+        t.setPadding(0, 0, 0, dp(10));
+        return t;
+    }
+
+    private TextView lbl(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(12);
+        t.setTextColor(MUT);
+        t.setPadding(0, dp(4), 0, dp(4));
+        return t;
+    }
+
+    private EditText in(String hint, boolean numeric) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setTextSize(15);
+        e.setHintTextColor(Color.rgb(148, 163, 184));
+        e.setBackground(rounded(Color.rgb(248, 250, 252), 10));
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        if (numeric) {
+            e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        }
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        p.bottomMargin = dp(8);
+        e.setLayoutParams(p);
+        return e;
+    }
+
+    private TextView btn(String text, int color) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(15);
+        t.setTypeface(null, Typeface.BOLD);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(rounded(color, 12));
+        t.setPadding(dp(12), dp(12), dp(12), dp(12));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        p.topMargin = dp(4);
+        p.bottomMargin = dp(4);
+        t.setLayoutParams(p);
+        t.setClickable(true);
+        return t;
+    }
+
+    private double sum(String sql, String... args) {
+        Cursor c = db.rawQuery(sql, args);
+        double v = 0;
+        if (c.moveToFirst()) v = c.getDouble(0);
+        c.close();
+        return v;
+    }
+
+    private void loadSettingsHeader() {
+        String phone = getSetting("phone", "");
+        headerSub.setText(phone.isEmpty() ? "Mobile Sales & Service POS" : phone);
+    }
+
+    private String getSetting(String k, String def) {
+        Cursor c = db.rawQuery("SELECT value FROM settings WHERE key=?", new String[]{k});
+        String v = def;
+        if (c.moveToFirst()) v = c.getString(0);
+        c.close();
+        return v;
+    }
+
+    private void setSetting(String k, String v) {
+        ContentValues cv = new ContentValues();
+        cv.put("key", k);
+        cv.put("value", v);
+        db.insertWithOnConflict("settings", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    private void addItem(LinearLayout box, String title, String sub, String amt, int amtColor) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(10), 0, dp(10));
+
+        LinearLayout tx = new LinearLayout(this);
+        tx.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(14);
+        t.setTextColor(TXT);
+        t.setTypeface(null, Typeface.BOLD);
+        TextView s = new TextView(this);
+        s.setText(sub);
+        s.setTextSize(12);
+        s.setTextColor(MUT);
+        tx.addView(t);
+        tx.addView(s);
+        row.addView(tx, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+        if (amt != null) {
+            TextView a = new TextView(this);
+            a.setText(amt);
+            a.setTextSize(14);
+            a.setTypeface(null, Typeface.BOLD);
+            a.setTextColor(amtColor);
+            a.setGravity(Gravity.END);
+            row.addView(a);
+        }
+        box.addView(row);
+    }
+
+    private void showScreen(String s) {
+        screen = s;
+        content.removeAllViews();
+        // nav highlight
+        for (int i = 0; i < navKeys.length; i++) {
+            boolean on = navKeys[i].equals(s) || (s.equals("expense") || s.equals("report") || s.equals("settings") ? false : false);
+            int col = on ? PRI : MUT;
+            navViews.get(i)[0].setTextColor(col);
+            navViews.get(i)[1].setTextColor(col);
+        }
+        switch (s) {
+            case "home": buildHome(); break;
+            case "sale": buildSale(); break;
+            case "repair": buildRepair(); break;
+            case "stock": buildStock(); break;
+            case "ledger": buildLedger(); break;
+            default: buildMore(); break;
+        }
+        // scroll to top
+        View parent = (View) content.getParent();
+        if (parent instanceof ScrollView) ((ScrollView) parent).scrollTo(0, 0);
+    }
+
+    // ---------- HOME ----------
+    private void buildHome() {
+        String t = today();
+        double salesAmt = sum("SELECT IFNULL(SUM(total),0) FROM sales WHERE date=?", t);
+        double salesProfit = sum("SELECT IFNULL(SUM(profit),0) FROM sales WHERE date=?", t);
+        double repAmt = sum("SELECT IFNULL(SUM(charge),0) FROM repairs WHERE date=?", t);
+        double repProfit = sum("SELECT IFNULL(SUM(charge-partsCost),0) FROM repairs WHERE date=?", t);
+        double expAmt = sum("SELECT IFNULL(SUM(amount),0) FROM expenses WHERE date=?", t);
+        double net = salesProfit + repProfit - expAmt;
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row1.addView(statCard("Today Sales", money(salesAmt), PRI), weightLp());
+        row1.addView(statCard("Today Repairs", money(repAmt), INFO), weightLp());
+        row2.addView(statCard("Today Expense", money(expAmt), WARN), weightLp());
+        row2.addView(statCard("Today Profit", money(net), net < 0 ? DANGER : GREEN), weightLp());
+        content.addView(row1);
+        content.addView(row2);
+
+        LinearLayout qc = card();
+        qc.addView(h("\u26A1 Quick Actions"));
+        LinearLayout q1 = new LinearLayout(this);
+        q1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout q2 = new LinearLayout(this);
+        q2.setOrientation(LinearLayout.HORIZONTAL);
+        q1.addView(quickBtn("\uD83D\uDED2", "New Sale", () -> showScreen("sale")), weightLp());
+        q1.addView(quickBtn("\uD83D\uDD27", "New Repair", () -> showScreen("repair")), weightLp());
+        q2.addView(quickBtn("\uD83D\uDCE6", "Add Stock", () -> showScreen("stock")), weightLp());
+        q2.addView(quickBtn("\uD83D\uDCB8", "Expense", () -> showScreen("more")), weightLp());
+        qc.addView(q1);
+        qc.addView(q2);
+        content.addView(qc);
+
+        // pending repairs
+        LinearLayout pr = card();
+        pr.addView(h("\uD83D\uDD27 Pending Repairs"));
+        Cursor c = db.rawQuery("SELECT id,device,customer,charge FROM repairs WHERE status!='Delivered' ORDER BY id DESC LIMIT 5", null);
+        int n = 0;
+        while (c.moveToNext()) {
+            n++;
+            String dev = c.getString(1);
+            if (dev == null || dev.isEmpty()) dev = "Device";
+            addItem(pr, dev + " \u00b7 " + money(c.getDouble(3)), nz(c.getString(2), "Walk-in"), null, TXT);
+        }
+        c.close();
+        if (n == 0) pr.addView(muted("No pending repairs \uD83D\uDE0A"));
+        content.addView(pr);
+    }
+
+    private LinearLayout.LayoutParams weightLp() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        p.rightMargin = dp(6);
+        p.bottomMargin = dp(8);
+        return p;
+    }
+
+    private View statCard(String label, String value, int color) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(rounded(Color.WHITE, 14));
+        c.setElevation(dp(1));
+        c.setPadding(dp(12), dp(12), dp(12), dp(12));
+        TextView l = new TextView(this);
+        l.setText(label);
+        l.setTextSize(12);
+        l.setTextColor(MUT);
+        TextView v = new TextView(this);
+        v.setText(value);
+        v.setTextSize(18);
+        v.setTypeface(null, Typeface.BOLD);
+        v.setTextColor(color);
+        c.addView(l);
+        c.addView(v);
+        return c;
+    }
+
+    private View quickBtn(String icon, String text, Runnable onClick) {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(rounded(Color.parseColor("#e6f7f1"), 12));
+        b.setPadding(dp(8), dp(14), dp(8), dp(14));
+        TextView i = new TextView(this);
+        i.setText(icon);
+        i.setTextSize(22);
+        i.setGravity(Gravity.CENTER);
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(13);
+        t.setTypeface(null, Typeface.BOLD);
+        t.setTextColor(PRI_D);
+        t.setGravity(Gravity.CENTER);
+        b.addView(i);
+        b.addView(t);
+        b.setOnClickListener(v -> onClick.run());
+        return b;
+    }
+
+    private TextView muted(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(13);
+        t.setTextColor(MUT);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, dp(16), 0, dp(16));
+        return t;
+    }
+
+    private String nz(String s, String def) {
+        return (s == null || s.isEmpty()) ? def : s;
+    }
+
+    // ---------- SALE ----------
+    private void buildSale() {
+        LinearLayout c = card();
+        c.addView(h("\uD83D\uDED2 New Sale"));
+        final EditText cust = in("Customer name", false);
+        final EditText phone = in("Phone", false);
+        final EditText date = in("Date (yyyy-mm-dd)", false);
+        date.setText(today());
+        final EditText pay = in("Payment (Cash/UPI/Card)", false);
+        pay.setText("Cash");
+        c.addView(lbl("Customer")); c.addView(cust);
+        c.addView(lbl("Phone")); c.addView(phone);
+        c.addView(lbl("Date")); c.addView(date);
+        c.addView(lbl("Payment")); c.addView(pay);
+        c.addView(lbl("Items"));
+
+        saleRows.clear();
+        saleBox = new LinearLayout(this);
+        saleBox.setOrientation(LinearLayout.VERTICAL);
+        c.addView(saleBox);
+
+        TextView addBtn = btn("+ Add Item", Color.parseColor("#e2e8f0"));
+        addBtn.setTextColor(TXT);
+        addBtn.setOnClickListener(v -> addSaleRow());
+        c.addView(addBtn);
+
+        TextView save = btn("Save Sale", PRI);
+        save.setOnClickListener(v -> saveSale(cust, phone, date, pay));
+        c.addView(save);
+        content.addView(c);
+        addSaleRow();
+
+        // recent sales
+        LinearLayout list = card();
+        list.addView(h("Recent Sales"));
+        Cursor cur = db.rawQuery("SELECT id,customer,total,pay,date FROM sales ORDER BY id DESC LIMIT 30", null);
+        int n = 0;
+        while (cur.moveToNext()) {
+            n++;
+            addItem(list, nz(cur.getString(1), "Walk-in") + " \u00b7 " + money(cur.getDouble(2)),
+                    cur.getString(4) + " \u2022 " + cur.getString(3), null, TXT);
+        }
+        cur.close();
+        if (n == 0) list.addView(muted("No sales yet"));
+        content.addView(list);
+    }
+
+    private void addSaleRow() {
+        SaleRow r = new SaleRow();
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        r.name = in("Item name", false);
+        r.name.setLayoutParams(new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 2f));
+        r.cost = in("Cost", true);
+        r.cost.setLayoutParams(new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        r.price = in("Price", true);
+        r.price.setLayoutParams(new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(r.name);
+        row.addView(r.cost);
+        row.addView(r.price);
+        saleBox.addView(row);
+        saleRows.add(r);
+    }
+
+    private void saveSale(EditText cust, EditText phone, EditText date, EditText pay) {
+        double total = 0, cost = 0;
+        List<String[]> items = new ArrayList<>();
+        for (SaleRow r : saleRows) {
+            String name = r.name.getText().toString().trim();
+            double c = pd(r.cost), p = pd(r.price);
+            if (name.isEmpty() && p == 0) continue;
+            total += p; cost += c;
+            items.add(new String[]{name.isEmpty() ? "Item" : name, r.imei != null ? "" : "", String.valueOf(c), String.valueOf(p)});
+        }
+        if (items.isEmpty()) { toast("Add at least one item"); return; }
+        String d = date.getText().toString().trim();
+        if (d.isEmpty()) d = today();
+        ContentValues cv = new ContentValues();
+        cv.put("date", d);
+        cv.put("customer", cust.getText().toString().trim());
+        cv.put("phone", phone.getText().toString().trim());
+        cv.put("pay", nz(pay.getText().toString().trim(), "Cash"));
+        cv.put("total", total);
+        cv.put("cost", cost);
+        cv.put("profit", total - cost);
+        long saleId = db.insert("sales", null, cv);
+        for (String[] it : items) {
+            ContentValues icv = new ContentValues();
+            icv.put("saleId", saleId);
+            icv.put("name", it[0]);
+            icv.put("imei", it[1]);
+            icv.put("cost", Double.parseDouble(it[2]));
+            icv.put("price", Double.parseDouble(it[3]));
+            db.insert("sale_items", null, icv);
+        }
+        toast("Sale saved \u2713");
+        showScreen("sale");
+    }
+
+    // ---------- REPAIR ----------
+    private void buildRepair() {
+        LinearLayout c = card();
+        c.addView(h("\uD83D\uDD27 New Repair Job"));
+        final EditText cust = in("Customer name", false);
+        final EditText phone = in("Phone", false);
+        final EditText device = in("Device model", false);
+        final EditText imei = in("IMEI (optional)", false);
+        final EditText issue = in("Issue / complaint", false);
+        final EditText parts = in("Parts cost", true);
+        final EditText charge = in("Service charge", true);
+        final EditText date = in("Date", false);
+        date.setText(today());
+        c.addView(lbl("Customer")); c.addView(cust);
+        c.addView(lbl("Phone")); c.addView(phone);
+        c.addView(lbl("Device")); c.addView(device);
+        c.addView(lbl("IMEI")); c.addView(imei);
+        c.addView(scanBtn(imei));
+        c.addView(lbl("Issue")); c.addView(issue);
+        c.addView(lbl("Parts Cost")); c.addView(parts);
+        c.addView(lbl("Service Charge")); c.addView(charge);
+        c.addView(lbl("Date")); c.addView(date);
+
+        TextView save = btn("Save Repair", PRI);
+        save.setOnClickListener(v -> {
+            String dev = device.getText().toString().trim();
+            String cu = cust.getText().toString().trim();
+            if (dev.isEmpty() && cu.isEmpty()) { toast("Enter device or customer"); return; }
+            ContentValues cv = new ContentValues();
+            cv.put("date", nz(date.getText().toString().trim(), today()));
+            cv.put("customer", cu);
+            cv.put("phone", phone.getText().toString().trim());
+            cv.put("device", dev);
+            cv.put("imei", imei.getText().toString().trim());
+            cv.put("issue", issue.getText().toString().trim());
+            cv.put("partsCost", pd(parts));
+            cv.put("charge", pd(charge));
+            cv.put("status", "Pending");
+            db.insert("repairs", null, cv);
+            toast("Repair job saved \u2713");
+            showScreen("repair");
+        });
+        c.addView(save);
+        content.addView(c);
+
+        LinearLayout list = card();
+        list.addView(h("Repair Jobs"));
+        Cursor cur = db.rawQuery("SELECT id,device,customer,issue,charge,status FROM repairs ORDER BY id DESC LIMIT 40", null);
+        int n = 0;
+        while (cur.moveToNext()) {
+            n++;
+            final int id = cur.getInt(0);
+            String dev = nz(cur.getString(1), "Device");
+            String st = cur.getString(5);
+            LinearLayout rowWrap = new LinearLayout(this);
+            rowWrap.setOrientation(LinearLayout.HORIZONTAL);
+            rowWrap.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout tx = new LinearLayout(this);
+            tx.setOrientation(LinearLayout.VERTICAL);
+            TextView t = new TextView(this);
+            t.setText(dev + " \u00b7 " + money(cur.getDouble(4)));
+            t.setTextSize(14); t.setTypeface(null, Typeface.BOLD); t.setTextColor(TXT);
+            TextView s = new TextView(this);
+            s.setText(nz(cur.getString(2), "Walk-in") + " \u2022 " + nz(cur.getString(3), "") + " \u2022 " + st);
+            s.setTextSize(12);
+            s.setTextColor("Delivered".equals(st) ? GREEN : WARN);
+            tx.addView(t); tx.addView(s);
+            rowWrap.addView(tx, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            TextView tog = new TextView(this);
+            tog.setText("Delivered".equals(st) ? "\u21BA" : "\u2713");
+            tog.setBackground(rounded(Color.parseColor("#e2e8f0"), 8));
+            tog.setPadding(dp(12), dp(6), dp(12), dp(6));
+            tog.setTextSize(16);
+            tog.setOnClickListener(v -> {
+                db.execSQL("UPDATE repairs SET status=? WHERE id=?", new Object[]{"Delivered".equals(st) ? "Pending" : "Delivered", id});
+                showScreen("repair");
+            });
+            rowWrap.addView(tog);
+            list.addView(rowWrap);
+        }
+        cur.close();
+        if (n == 0) list.addView(muted("No repair jobs yet"));
+        content.addView(list);
+    }
+
+    // ---------- STOCK ----------
+    private void buildStock() {
+        LinearLayout c = card();
+        c.addView(h("\uD83D\uDCE6 Add Stock Item"));
+        final EditText name = in("Item name", false);
+        final EditText type = in("Type (mobile/accessory/part)", false);
+        type.setText("mobile");
+        final EditText cost = in("Cost price", true);
+        final EditText price = in("Selling price", true);
+        final EditText qty = in("Quantity", true);
+        qty.setText("1");
+        final EditText imei = in("IMEI (optional)", false);
+        c.addView(lbl("Name")); c.addView(name);
+        c.addView(lbl("Type")); c.addView(type);
+        c.addView(lbl("Cost Price")); c.addView(cost);
+        c.addView(lbl("Selling Price")); c.addView(price);
+        c.addView(lbl("Quantity")); c.addView(qty);
+        c.addView(lbl("IMEI")); c.addView(imei);
+        c.addView(scanBtn(imei));
+        TextView save = btn("Add to Stock", PRI);
+        save.setOnClickListener(v -> {
+            String nm = name.getText().toString().trim();
+            if (nm.isEmpty()) { toast("Enter item name"); return; }
+            ContentValues cv = new ContentValues();
+            cv.put("name", nm);
+            cv.put("type", nz(type.getText().toString().trim(), "mobile"));
+            cv.put("cost", pd(cost));
+            cv.put("price", pd(price));
+            try { cv.put("qty", (int) pd(qty)); } catch (Exception e) { cv.put("qty", 1); }
+            cv.put("imei", imei.getText().toString().trim());
+            cv.put("addedAt", today());
+            db.insert("products", null, cv);
+            toast("Stock added \u2713");
+            showScreen("stock");
+        });
+        c.addView(save);
+        content.addView(c);
+
+        LinearLayout list = card();
+        double invVal = sum("SELECT IFNULL(SUM(cost*qty),0) FROM products");
+        list.addView(h("Stock  (" + money(invVal) + ")"));
+        Cursor cur = db.rawQuery("SELECT id,name,cost,price,qty FROM products ORDER BY id DESC", null);
+        int n = 0;
+        while (cur.moveToNext()) {
+            n++;
+            final int id = cur.getInt(0);
+            LinearLayout rowWrap = new LinearLayout(this);
+            rowWrap.setOrientation(LinearLayout.HORIZONTAL);
+            rowWrap.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout tx = new LinearLayout(this);
+            tx.setOrientation(LinearLayout.VERTICAL);
+            TextView t = new TextView(this);
+            t.setText(cur.getString(1));
+            t.setTextSize(14); t.setTypeface(null, Typeface.BOLD); t.setTextColor(TXT);
+            TextView s = new TextView(this);
+            s.setText(money(cur.getDouble(2)) + " \u2192 " + money(cur.getDouble(3)) + " \u2022 Qty " + cur.getInt(4));
+            s.setTextSize(12); s.setTextColor(MUT);
+            tx.addView(t); tx.addView(s);
+            rowWrap.addView(tx, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            TextView del = new TextView(this);
+            del.setText("\uD83D\uDDD1");
+            del.setBackground(rounded(Color.parseColor("#fee2e2"), 8));
+            del.setPadding(dp(10), dp(6), dp(10), dp(6));
+            del.setOnClickListener(v -> confirm("Delete this item?", () -> {
+                db.delete("products", "id=?", new String[]{String.valueOf(id)});
+                showScreen("stock");
+            }));
+            rowWrap.addView(del);
+            list.addView(rowWrap);
+        }
+        cur.close();
+        if (n == 0) list.addView(muted("No items in stock"));
+        content.addView(list);
+    }
+
+    // ---------- MORE ----------
+    private void buildMore() {
+        // Expense
+        LinearLayout ec = card();
+        ec.addView(h("\uD83D\uDCB8 Add Expense"));
+        final EditText edesc = in("Description (Rent, Electricity...)", false);
+        final EditText eamt = in("Amount", true);
+        final EditText edate = in("Date", false);
+        edate.setText(today());
+        ec.addView(lbl("Description")); ec.addView(edesc);
+        ec.addView(lbl("Amount")); ec.addView(eamt);
+        ec.addView(lbl("Date")); ec.addView(edate);
+        TextView esave = btn("Save Expense", PRI);
+        esave.setOnClickListener(v -> {
+            String ds = edesc.getText().toString().trim();
+            double amt = pd(eamt);
+            if (ds.isEmpty() || amt == 0) { toast("Enter description & amount"); return; }
+            ContentValues cv = new ContentValues();
+            cv.put("date", nz(edate.getText().toString().trim(), today()));
+            cv.put("desc", ds);
+            cv.put("amount", amt);
+            db.insert("expenses", null, cv);
+            toast("Expense saved \u2713");
+            showScreen("more");
+        });
+        ec.addView(esave);
+        // expense list
+        Cursor xc = db.rawQuery("SELECT id,desc,amount,date FROM expenses ORDER BY id DESC LIMIT 30", null);
+        int en = 0;
+        while (xc.moveToNext()) {
+            en++;
+            final int id = xc.getInt(0);
+            addItem(ec, xc.getString(1), xc.getString(3), "-" + money(xc.getDouble(2)), DANGER);
+        }
+        xc.close();
+        if (en == 0) ec.addView(muted("No expenses"));
+        content.addView(ec);
+
+        // Reports
+        LinearLayout rc = card();
+        rc.addView(h("\uD83D\uDCC8 Reports"));
+        LinearLayout pr = new LinearLayout(this);
+        pr.setOrientation(LinearLayout.HORIZONTAL);
+        String[] pk = {"today", "week", "month", "all"};
+        String[] pl = {"Today", "Week", "Month", "All"};
+        for (int i = 0; i < pk.length; i++) {
+            final String p = pk[i];
+            TextView b = new TextView(this);
+            b.setText(pl[i]);
+            b.setGravity(Gravity.CENTER);
+            b.setPadding(dp(6), dp(8), dp(6), dp(8));
+            b.setTextSize(13);
+            b.setBackground(rounded(p.equals(reportPeriod) ? PRI : Color.parseColor("#e2e8f0"), 10));
+            b.setTextColor(p.equals(reportPeriod) ? Color.WHITE : TXT);
+            b.setOnClickListener(v -> { reportPeriod = p; showScreen("more"); });
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+            bp.rightMargin = dp(6);
+            pr.addView(b, bp);
+        }
+        rc.addView(pr);
+        reportView = new TextView(this);
+        reportView.setTextSize(14);
+        reportView.setTextColor(TXT);
+        reportView.setPadding(0, dp(12), 0, 0);
+        rc.addView(reportView);
+        content.addView(rc);
+        updateReport();
+
+        // Backup & Restore (phone-to-phone data transfer)
+        LinearLayout bc = card();
+        bc.addView(h("\uD83D\uDCBE Backup & Restore"));
+        TextView bInfo = muted("ഫോൺ മാറ്റുമ്പോൾ ഡാറ്റ കൈമാറാൻ: Backup എടുത്ത് Google Drive / WhatsApp വഴി പുതിയ ഫോണിലേക്ക് അയക്കുക, എന്നിട്ട് അവിടെ Restore ചെയ്യുക.");
+        bInfo.setGravity(Gravity.START);
+        bc.addView(bInfo);
+        TextView bBtn = btn("\u2B07  Backup (Export)", PRI);
+        bBtn.setOnClickListener(v -> startBackup());
+        bc.addView(bBtn);
+        TextView rBtn = btn("\u2B06  Restore (Import)", INFO);
+        rBtn.setOnClickListener(v -> startRestore());
+        bc.addView(rBtn);
+        content.addView(bc);
+
+        // Google Lens & product scan
+        LinearLayout lc = card();
+        lc.addView(h("\uD83D\uDD0D Google Lens & Product Scan"));
+        TextView lInfo = muted("Google Lens വേറെ ആപ്പ് ആണ് \u2014 Google അത് നമ്മുടെ ആപ്പിനുള്ളിൽ ഒട്ടിക്കാൻ API നൽകുന്നില്ല. എന്നാൽ Sale / Stock / Repair ഫോമിലെ \uD83D\uDCF7 Scan ബട്ടൺ ഉപയോഗിച്ച് barcode / IMEI നേരിട്ട് scan ചെയ്ത് ഫീൽഡിലേക്ക് ചേർക്കാം.");
+        lInfo.setGravity(Gravity.START);
+        lc.addView(lInfo);
+        TextView lBtn = btn("Open Google Lens", INFO);
+        lBtn.setOnClickListener(v -> openLens());
+        lc.addView(lBtn);
+        content.addView(lc);
+
+        // Settings
+        LinearLayout sc = card();
+        sc.addView(h("\u2699 Shop Settings"));
+        final EditText sname = in("Shop name", false);
+        sname.setText(getSetting("shopName", "FixCare"));
+        final EditText sphone = in("Phone", false);
+        sphone.setText(getSetting("phone", ""));
+        final EditText saddr = in("Address", false);
+        saddr.setText(getSetting("address", ""));
+        sc.addView(lbl("Shop Name")); sc.addView(sname);
+        sc.addView(lbl("Phone")); sc.addView(sphone);
+        sc.addView(lbl("Address")); sc.addView(saddr);
+        TextView ssave = btn("Save Settings", PRI);
+        ssave.setOnClickListener(v -> {
+            setSetting("shopName", nz(sname.getText().toString().trim(), "FixCare"));
+            setSetting("phone", sphone.getText().toString().trim());
+            setSetting("address", saddr.getText().toString().trim());
+            loadSettingsHeader();
+            toast("Settings saved \u2713");
+            showScreen("more");
+        });
+        sc.addView(ssave);
+        TextView clear = btn("Clear All Data", Color.parseColor("#fee2e2"));
+        clear.setTextColor(DANGER);
+        clear.setOnClickListener(v -> confirm("Delete ALL data? Cannot be undone.", () -> {
+            db.execSQL("DELETE FROM sales");
+            db.execSQL("DELETE FROM sale_items");
+            db.execSQL("DELETE FROM repairs");
+            db.execSQL("DELETE FROM expenses");
+            db.execSQL("DELETE FROM products");
+            db.execSQL("DELETE FROM ledger");
+            toast("All data cleared");
+            showScreen("home");
+        }));
+        sc.addView(clear);
+        content.addView(sc);
+    }
+
+    // ---------- LEDGER (കണക്ക് Book) ----------
+    private void buildLedger() {
+        // summary
+        double recv = sum("SELECT IFNULL(SUM(amount),0) FROM ledger WHERE type='recv' AND settled=0");
+        double give = sum("SELECT IFNULL(SUM(amount),0) FROM ledger WHERE type='give' AND settled=0");
+        double net = recv - give;
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.addView(statCard("കിട്ടാനുള്ളത്", money(recv), GREEN), weightLp());
+        row1.addView(statCard("കൊടുക്കാനുള്ളത്", money(give), DANGER), weightLp());
+        content.addView(row1);
+        View netCard = statCard("Net Balance  (കിട്ടാനുള്ളത് - കൊടുക്കാനുള്ളത്)", money(net), net < 0 ? DANGER : GREEN);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        nlp.bottomMargin = dp(14);
+        content.addView(netCard, nlp);
+
+        // add form
+        LinearLayout fc = card();
+        fc.addView(h("\u2795 പുതിയ കണക്ക് ചേർക്കുക"));
+        final String[] sel = {"recv"};
+        final String[] tkeys = {"recv", "give"};
+        String[] tlbls = {"കിട്ടാനുള്ളത്", "കൊടുക്കാനുള്ളത്"};
+        final TextView[] tbtns = new TextView[2];
+        LinearLayout tg = new LinearLayout(this);
+        tg.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 2; i++) {
+            final String k = tkeys[i];
+            final int onCol = k.equals("recv") ? GREEN : DANGER;
+            TextView b = new TextView(this);
+            b.setText(tlbls[i]);
+            b.setGravity(Gravity.CENTER);
+            b.setTextSize(13);
+            b.setTypeface(null, Typeface.BOLD);
+            b.setPadding(dp(6), dp(10), dp(6), dp(10));
+            boolean on = k.equals(sel[0]);
+            b.setBackground(rounded(on ? onCol : Color.parseColor("#e2e8f0"), 10));
+            b.setTextColor(on ? Color.WHITE : TXT);
+            b.setOnClickListener(v -> {
+                sel[0] = k;
+                for (int j = 0; j < 2; j++) {
+                    boolean onj = tkeys[j].equals(k);
+                    int colj = tkeys[j].equals("recv") ? GREEN : DANGER;
+                    tbtns[j].setBackground(rounded(onj ? colj : Color.parseColor("#e2e8f0"), 10));
+                    tbtns[j].setTextColor(onj ? Color.WHITE : TXT);
+                }
+            });
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+            bp.rightMargin = dp(6);
+            tg.addView(b, bp);
+            tbtns[i] = b;
+        }
+        fc.addView(tg);
+        final EditText lname = in("പേര് / വ്യക്തി", false);
+        final EditText lphone = in("Phone (optional)", false);
+        final EditText lamt = in("തുക", true);
+        final EditText lnote = in("കുറിപ്പ് (optional)", false);
+        final EditText ldate = in("തീയതി", false);
+        ldate.setText(today());
+        fc.addView(lbl("പേര്")); fc.addView(lname);
+        fc.addView(lbl("Phone")); fc.addView(lphone);
+        fc.addView(lbl("തുക")); fc.addView(lamt);
+        fc.addView(lbl("കുറിപ്പ്")); fc.addView(lnote);
+        fc.addView(lbl("തീയതി")); fc.addView(ldate);
+        TextView lsave = btn("Save", PRI);
+        lsave.setOnClickListener(v -> {
+            String nm = lname.getText().toString().trim();
+            double amt = pd(lamt);
+            if (nm.isEmpty() || amt == 0) { toast("പേരും തുകയും നൽകുക"); return; }
+            ContentValues cv = new ContentValues();
+            cv.put("date", nz(ldate.getText().toString().trim(), today()));
+            cv.put("name", nm);
+            cv.put("phone", lphone.getText().toString().trim());
+            cv.put("type", sel[0]);
+            cv.put("amount", amt);
+            cv.put("note", lnote.getText().toString().trim());
+            cv.put("settled", 0);
+            db.insert("ledger", null, cv);
+            toast("Saved \u2713");
+            showScreen("ledger");
+        });
+        fc.addView(lsave);
+        content.addView(fc);
+
+        // filter + list
+        LinearLayout lc = card();
+        lc.addView(h("\uD83D\uDCD2 കണക്ക് Book"));
+        LinearLayout fr = new LinearLayout(this);
+        fr.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] fk = {"all", "recv", "give"};
+        String[] fl = {"എല്ലാം", "കിട്ടാനുള്ളത്", "കൊടുക്കാനുള്ളത്"};
+        for (int i = 0; i < fk.length; i++) {
+            final String f = fk[i];
+            TextView b = new TextView(this);
+            b.setText(fl[i]);
+            b.setGravity(Gravity.CENTER);
+            b.setTextSize(12);
+            b.setTypeface(null, Typeface.BOLD);
+            b.setPadding(dp(4), dp(8), dp(4), dp(8));
+            b.setBackground(rounded(f.equals(ledgerFilter) ? PRI : Color.parseColor("#e2e8f0"), 10));
+            b.setTextColor(f.equals(ledgerFilter) ? Color.WHITE : TXT);
+            b.setOnClickListener(v -> { ledgerFilter = f; showScreen("ledger"); });
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+            bp.rightMargin = dp(6);
+            fr.addView(b, bp);
+        }
+        lc.addView(fr);
+
+        String where = "";
+        if ("recv".equals(ledgerFilter)) where = " WHERE type='recv'";
+        else if ("give".equals(ledgerFilter)) where = " WHERE type='give'";
+        Cursor cur = db.rawQuery("SELECT id,name,phone,type,amount,note,date,settled FROM ledger" + where + " ORDER BY settled ASC, id DESC", null);
+        int n = 0;
+        while (cur.moveToNext()) {
+            n++;
+            final int id = cur.getInt(0);
+            String nm = cur.getString(1);
+            String ph = nz(cur.getString(2), "");
+            boolean recvT = "recv".equals(cur.getString(3));
+            double amt = cur.getDouble(4);
+            String note = nz(cur.getString(5), "");
+            String date = nz(cur.getString(6), "");
+            boolean settled = cur.getInt(7) == 1;
+
+            LinearLayout rowWrap = new LinearLayout(this);
+            rowWrap.setOrientation(LinearLayout.HORIZONTAL);
+            rowWrap.setGravity(Gravity.CENTER_VERTICAL);
+            rowWrap.setPadding(0, dp(8), 0, dp(8));
+
+            LinearLayout tx = new LinearLayout(this);
+            tx.setOrientation(LinearLayout.VERTICAL);
+            TextView t = new TextView(this);
+            t.setText(nm + (settled ? "  (paid)" : ""));
+            t.setTextSize(14);
+            t.setTypeface(null, Typeface.BOLD);
+            t.setTextColor(TXT);
+            StringBuilder sb = new StringBuilder();
+            sb.append(recvT ? "കിട്ടാനുള്ളത്" : "കൊടുക്കാനുള്ളത്");
+            if (!date.isEmpty()) sb.append(" \u2022 ").append(date);
+            if (!ph.isEmpty()) sb.append(" \u2022 ").append(ph);
+            if (!note.isEmpty()) sb.append("\n").append(note);
+            TextView s = new TextView(this);
+            s.setText(sb.toString());
+            s.setTextSize(12);
+            s.setTextColor(MUT);
+            tx.addView(t);
+            tx.addView(s);
+            rowWrap.addView(tx, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView a = new TextView(this);
+            a.setText((recvT ? "+" : "-") + money(amt));
+            a.setTextSize(14);
+            a.setTypeface(null, Typeface.BOLD);
+            a.setTextColor(recvT ? GREEN : DANGER);
+            a.setPadding(dp(6), 0, dp(6), 0);
+            if (settled) a.setPaintFlags(a.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+            rowWrap.addView(a);
+
+            TextView st = new TextView(this);
+            st.setText(settled ? "\u21BA" : "\u2713");
+            st.setTextSize(14);
+            st.setTextColor(settled ? MUT : GREEN);
+            st.setBackground(rounded(settled ? Color.parseColor("#e2e8f0") : Color.parseColor("#dcfce7"), 8));
+            st.setPadding(dp(9), dp(5), dp(9), dp(5));
+            st.setOnClickListener(v -> {
+                ContentValues cv = new ContentValues();
+                cv.put("settled", settled ? 0 : 1);
+                db.update("ledger", cv, "id=?", new String[]{String.valueOf(id)});
+                showScreen("ledger");
+            });
+            LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            stp.leftMargin = dp(4);
+            rowWrap.addView(st, stp);
+
+            TextView del = new TextView(this);
+            del.setText("\uD83D\uDDD1");
+            del.setBackground(rounded(Color.parseColor("#fee2e2"), 8));
+            del.setPadding(dp(8), dp(5), dp(8), dp(5));
+            del.setOnClickListener(v -> confirm("Delete this entry?", () -> {
+                db.delete("ledger", "id=?", new String[]{String.valueOf(id)});
+                showScreen("ledger");
+            }));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            dlp.leftMargin = dp(4);
+            rowWrap.addView(del, dlp);
+
+            lc.addView(rowWrap);
+        }
+        cur.close();
+        if (n == 0) lc.addView(muted("No entries"));
+        content.addView(lc);
+    }
+
+    private void updateReport() {
+        String start = null;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        if ("today".equals(reportPeriod)) {
+            start = today();
+        } else if ("week".equals(reportPeriod)) {
+            cal.set(java.util.Calendar.DAY_OF_WEEK, cal.getFirstDayOfWeek());
+            start = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.getTime());
+        } else if ("month".equals(reportPeriod)) {
+            cal.set(java.util.Calendar.DAY_OF_MONTH, 1);
+            start = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.getTime());
+        }
+        double salesAmt, salesProfit, repAmt, repProfit, expAmt;
+        if (start == null) {
+            salesAmt = sum("SELECT IFNULL(SUM(total),0) FROM sales");
+            salesProfit = sum("SELECT IFNULL(SUM(profit),0) FROM sales");
+            repAmt = sum("SELECT IFNULL(SUM(charge),0) FROM repairs");
+            repProfit = sum("SELECT IFNULL(SUM(charge-partsCost),0) FROM repairs");
+            expAmt = sum("SELECT IFNULL(SUM(amount),0) FROM expenses");
+        } else {
+            salesAmt = sum("SELECT IFNULL(SUM(total),0) FROM sales WHERE date>=?", start);
+            salesProfit = sum("SELECT IFNULL(SUM(profit),0) FROM sales WHERE date>=?", start);
+            repAmt = sum("SELECT IFNULL(SUM(charge),0) FROM repairs WHERE date>=?", start);
+            repProfit = sum("SELECT IFNULL(SUM(charge-partsCost),0) FROM repairs WHERE date>=?", start);
+            expAmt = sum("SELECT IFNULL(SUM(amount),0) FROM expenses WHERE date>=?", start);
+        }
+        double net = salesProfit + repProfit - expAmt;
+        String txt = "Sales: " + money(salesAmt) + "  (profit " + money(salesProfit) + ")\n"
+                + "Repairs: " + money(repAmt) + "  (profit " + money(repProfit) + ")\n"
+                + "Expenses: -" + money(expAmt) + "\n"
+                + "NET PROFIT: " + money(net);
+        if (reportView != null) reportView.setText(txt);
+    }
+
+    private void confirm(String msg, Runnable onOk) {
+        new AlertDialog.Builder(this)
+                .setMessage(msg)
+                .setPositiveButton("Yes", (d, w) -> onOk.run())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // ---------- SCAN (Google ML Kit barcode) ----------
+    private TextView scanBtn(EditText target) {
+        TextView t = new TextView(this);
+        t.setText("\uD83D\uDCF7 Scan Barcode / IMEI");
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(13);
+        t.setTypeface(null, Typeface.BOLD);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(rounded(INFO, 10));
+        t.setPadding(dp(12), dp(9), dp(12), dp(9));
+        t.setClickable(true);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        p.bottomMargin = dp(8);
+        t.setLayoutParams(p);
+        t.setOnClickListener(v -> startScan(target));
+        return t;
+    }
+
+    private void startScan(EditText target) {
+        scanTarget = target;
+        try {
+            File dir = new File(getCacheDir(), "scan");
+            if (!dir.exists()) dir.mkdirs();
+            File photo = new File(dir, "scan_" + System.currentTimeMillis() + ".jpg");
+            scanPhotoUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", photo);
+            Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            i.putExtra(MediaStore.EXTRA_OUTPUT, scanPhotoUri);
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(i, REQ_SCAN);
+        } catch (Exception e) {
+            toast("Camera not available on this device");
+        }
+    }
+
+    private void handleScanResult() {
+        if (scanPhotoUri == null) return;
+        try {
+            InputImage image = InputImage.fromFilePath(this, scanPhotoUri);
+            BarcodeScanner scanner = BarcodeScanning.getClient();
+            scanner.process(image)
+                    .addOnSuccessListener(barcodes -> {
+                        String val = null;
+                        for (Barcode b : barcodes) {
+                            String rv = b.getRawValue();
+                            if (rv != null && !rv.trim().isEmpty()) { val = rv; break; }
+                        }
+                        if (val != null && scanTarget != null) {
+                            scanTarget.setText(val);
+                            toast("Scanned \u2713");
+                        } else {
+                            toast("No barcode found \u2014 try a closer photo");
+                        }
+                    })
+                    .addOnFailureListener(e -> toast("Scan failed"));
+        } catch (Exception e) {
+            toast("Could not read photo");
+        }
+    }
+
+    // ---------- BACKUP / RESTORE (phone-to-phone) ----------
+    private void startBackup() {
+        try {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/octet-stream");
+            i.putExtra(Intent.EXTRA_TITLE, "FixCare-backup-" + today() + ".db");
+            startActivityForResult(i, REQ_BACKUP_OUT);
+        } catch (Exception e) {
+            toast("Backup not supported on this device");
+        }
+    }
+
+    private void startRestore() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_BACKUP_IN);
+        } catch (Exception e) {
+            toast("Restore not supported on this device");
+        }
+    }
+
+    private void doExport(Uri out) {
+        try {
+            db.close();
+            File dbFile = getDatabasePath("fixcare.db");
+            InputStream in = new FileInputStream(dbFile);
+            OutputStream os = getContentResolver().openOutputStream(out);
+            if (os == null) throw new Exception("Cannot open output");
+            byte[] buf = new byte[8192];
+            int len;
+            while ((len = in.read(buf)) > 0) os.write(buf, 0, len);
+            in.close();
+            os.flush();
+            os.close();
+            db = new DbHelper(this).getWritableDatabase();
+            toast("Backup saved \u2713");
+        } catch (Exception e) {
+            db = new DbHelper(this).getWritableDatabase();
+            toast("Backup failed: " + e.getMessage());
+        }
+    }
+
+    private void doImport(Uri src) {
+        try {
+            db.close();
+            File dbFile = getDatabasePath("fixcare.db");
+            InputStream in = getContentResolver().openInputStream(src);
+            if (in == null) throw new Exception("Cannot open file");
+            OutputStream os = new FileOutputStream(dbFile);
+            byte[] buf = new byte[8192];
+            int len;
+            while ((len = in.read(buf)) > 0) os.write(buf, 0, len);
+            in.close();
+            os.flush();
+            os.close();
+            File wal = new File(dbFile.getPath() + "-wal"); if (wal.exists()) wal.delete();
+            File shm = new File(dbFile.getPath() + "-shm"); if (shm.exists()) shm.delete();
+            File jrn = new File(dbFile.getPath() + "-journal"); if (jrn.exists()) jrn.delete();
+            db = new DbHelper(this).getWritableDatabase();
+            loadSettingsHeader();
+            toast("Restore complete \u2713");
+            showScreen("more");
+        } catch (Exception e) {
+            db = new DbHelper(this).getWritableDatabase();
+            toast("Restore failed: " + e.getMessage());
+        }
+    }
+
+    private void openLens() {
+        try {
+            Intent g = getPackageManager().getLaunchIntentForPackage("com.google.android.googlequicksearchbox");
+            if (g != null) { startActivity(g); return; }
+        } catch (Exception ignored) { }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com")));
+        } catch (Exception e) {
+            toast("Google Lens / browser not found");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SCAN) {
+            if (resultCode == RESULT_OK) handleScanResult();
+            return;
+        }
+        if (requestCode == REQ_BACKUP_OUT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) doExport(data.getData());
+            return;
+        }
+        if (requestCode == REQ_BACKUP_IN) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                final Uri src = data.getData();
+                confirm("Restore this backup? Current data will be replaced.", () -> doImport(src));
+            }
+            return;
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!"home".equals(screen)) {
+            showScreen("home");
+        } else {
+            super.onBackPressed();
+        }
+    }
+}
