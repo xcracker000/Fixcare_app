@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 
 public class DbHelper extends SQLiteOpenHelper {
     private static final String NAME = "fixcare.db";
-    private static final int VERSION = 2;
+    private static final int VERSION = 4;
 
     public DbHelper(Context c) {
         super(c, NAME, null, VERSION);
@@ -14,9 +14,9 @@ public class DbHelper extends SQLiteOpenHelper {
 
     @Override
     public void onCreate(SQLiteDatabase d) {
-        d.execSQL("CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, type TEXT, cost REAL DEFAULT 0, price REAL DEFAULT 0, qty INTEGER DEFAULT 0, imei TEXT, addedAt TEXT)");
+        d.execSQL("CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, type TEXT, cost REAL DEFAULT 0, price REAL DEFAULT 0, qty INTEGER DEFAULT 0, imei TEXT, addedAt TEXT, photo BLOB)");
         d.execSQL("CREATE TABLE sales(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, customer TEXT, phone TEXT, pay TEXT, total REAL DEFAULT 0, cost REAL DEFAULT 0, profit REAL DEFAULT 0)");
-        d.execSQL("CREATE TABLE sale_items(id INTEGER PRIMARY KEY AUTOINCREMENT, saleId INTEGER, name TEXT, imei TEXT, cost REAL DEFAULT 0, price REAL DEFAULT 0)");
+        d.execSQL("CREATE TABLE sale_items(id INTEGER PRIMARY KEY AUTOINCREMENT, saleId INTEGER, name TEXT, imei TEXT, cost REAL DEFAULT 0, price REAL DEFAULT 0, productId INTEGER, quantity INTEGER DEFAULT 1)");
         d.execSQL("CREATE TABLE repairs(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, customer TEXT, phone TEXT, device TEXT, imei TEXT, issue TEXT, partsCost REAL DEFAULT 0, charge REAL DEFAULT 0, status TEXT)");
         d.execSQL("CREATE TABLE expenses(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, desc TEXT, amount REAL DEFAULT 0)");
         d.execSQL("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)");
@@ -28,6 +28,13 @@ public class DbHelper extends SQLiteOpenHelper {
         if (o < 2) {
             // v2: personal കണക്ക് book (ledger) — കിട്ടാനുള്ളത് / കൊടുക്കാനുള്ളത്
             d.execSQL("CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, name TEXT, phone TEXT, type TEXT, amount REAL DEFAULT 0, note TEXT, settled INTEGER DEFAULT 0)");
+        }
+        if (o < 3) {
+            d.execSQL("ALTER TABLE products ADD COLUMN photo BLOB");
+        }
+        if (o < 4) {
+            d.execSQL("ALTER TABLE sale_items ADD COLUMN productId INTEGER");
+            d.execSQL("ALTER TABLE sale_items ADD COLUMN quantity INTEGER DEFAULT 1");
         }
     }
 }
