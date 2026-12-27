@@ -1814,28 +1814,95 @@ public class MainActivity extends Activity {
     }
 
     private void doImport(Uri src) {
+        File dbFile = getDatabasePath("fixcare.db");
+        File tempFile = new File(dbFile.getPath() + ".restore.tmp");
+        File previousFile = new File(dbFile.getPath() + ".restore.previous");
         try {
+            if (tempFile.exists() && !tempFile.delete()) throw new Exception("Could not prepare restore");
+            try (InputStream in = getContentResolver().openInputStream(src);
+                 FileOutputStream out = new FileOutputStream(tempFile)) {
+                if (in == null) throw new Exception("Cannot open backup file");
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                out.getFD().sync();
+            }
+            validateBackup(tempFile);
+
             db.close();
-            File dbFile = getDatabasePath("fixcare.db");
-            InputStream in = getContentResolver().openInputStream(src);
-            if (in == null) throw new Exception("Cannot open file");
-            OutputStream os = new FileOutputStream(dbFile);
-            byte[] buf = new byte[8192];
-            int len;
-            while ((len = in.read(buf)) > 0) os.write(buf, 0, len);
-            in.close();
-            os.flush();
-            os.close();
-            File wal = new File(dbFile.getPath() + "-wal"); if (wal.exists()) wal.delete();
-            File shm = new File(dbFile.getPath() + "-shm"); if (shm.exists()) shm.delete();
-            File jrn = new File(dbFile.getPath() + "-journal"); if (jrn.exists()) jrn.delete();
-            db = new DbHelper(this).getWritableDatabase();
+            db = null;
+            deleteDatabaseSidecars(dbFile);
+            if (previousFile.exists() && !previousFile.delete()) throw new Exception("Could not prepare current database");
+            if (dbFile.exists() && !dbFile.renameTo(previousFile)) throw new Exception("Could not preserve current database");
+            if (!tempFile.renameTo(dbFile)) {
+                if (previousFile.exists() && !previousFile.renameTo(dbFile)) {
+                    throw new Exception("Restore failed and the previous database could not be put back");
+                }
+                throw new Exception("Could not install restored database");
+            }
+            try {
+                db = new DbHelper(this).getWritableDatabase();
+            } catch (Exception upgradeError) {
+                if (db != null) {
+                    db.close();
+                    db = null;
+                }
+                deleteDatabaseSidecars(dbFile);
+                dbFile.delete();
+                if (previousFile.exists() && !previousFile.renameTo(dbFile)) {
+                    throw new Exception("Backup migration failed and the previous database could not be restored", upgradeError);
+                }
+                db = new DbHelper(this).getWritableDatabase();
+                throw upgradeError;
+            }
+            if (previousFile.exists() && !previousFile.delete()) {
+                toast("Restore completed, but temporary old database cleanup failed");
+            }
             loadSettingsHeader();
             toast("Restore complete \u2713");
             showScreen("more");
         } catch (Exception e) {
-            db = new DbHelper(this).getWritableDatabase();
+            if (db == null) {
+                if (!dbFile.exists() && previousFile.exists() && !previousFile.renameTo(dbFile)) {
+                    toast("Restore failed and the previous database could not be restored");
+                    return;
+                }
+                if (dbFile.exists()) db = new DbHelper(this).getWritableDatabase();
+            }
+            if (db == null) {
+                toast("Restore failed; database file is unavailable");
+                return;
+            }
             toast("Restore failed: " + e.getMessage());
+        } finally {
+            if (tempFile.exists()) tempFile.delete();
+        }
+    }
+
+    private void validateBackup(File backup) throws Exception {
+        SQLiteDatabase candidate = SQLiteDatabase.openDatabase(
+                backup.getPath(), null, SQLiteDatabase.OPEN_READONLY);
+        try {
+            String[] required = {"products", "sales", "sale_items", "repairs", "expenses", "settings"};
+            for (String table : required) {
+                Cursor check = candidate.rawQuery(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name=?", new String[]{table});
+                boolean exists = check.moveToFirst();
+                check.close();
+                if (!exists) throw new Exception("This file is not a valid FixCare backup");
+            }
+        } finally {
+            candidate.close();
+        }
+    }
+
+    private void deleteDatabaseSidecars(File dbFile) throws Exception {
+        String[] suffixes = {"-wal", "-shm", "-journal"};
+        for (String suffix : suffixes) {
+            File sidecar = new File(dbFile.getPath() + suffix);
+            if (sidecar.exists() && !sidecar.delete()) {
+                throw new Exception("Could not clear database restore files");
+            }
         }
     }
 
