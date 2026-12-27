@@ -321,7 +321,7 @@ public class MainActivity extends Activity {
         try {
             double value = Double.parseDouble(s);
             return Double.isNaN(value) || Double.isInfinite(value) || value < 0 ? Double.NaN : value;
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException ex) {
             return Double.NaN;
         }
     }
