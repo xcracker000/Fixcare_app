@@ -2,6 +2,7 @@ package com.fixcare.pos;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -16,22 +17,27 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup.LayoutParams;
+import android.view.MotionEvent;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.FrameLayout;
 import android.content.Intent;
 import android.net.Uri;
 import android.provider.MediaStore;
+import android.speech.RecognizerIntent;
 import androidx.core.content.FileProvider;
 import com.google.mlkit.vision.barcode.BarcodeScanner;
 import com.google.mlkit.vision.barcode.BarcodeScanning;
 import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.common.InputImage;
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.ByteArrayOutputStream;
@@ -193,13 +199,19 @@ public class MainActivity extends Activity {
     private static final int REQ_SCAN = 13;
     private static final int REQ_STOCK_PHOTO_CAMERA = 14;
     private static final int REQ_STOCK_PHOTO_PICK = 15;
+    private static final int REQ_REPAIR_PHOTO_CAMERA = 16;
+    private static final int REQ_REPAIR_PHOTO_PICK = 17;
+    private static final int REQ_AI_VOICE = 18;
     private Uri scanPhotoUri;
     private EditText scanTarget;
     private Uri stockPhotoUri;
     private File stockPhotoCaptureFile;
+    private Uri repairPhotoUri;
+    private File repairPhotoCaptureFile;
     private byte[] stockPhoto;
     private ImageView stockPhotoPreview;
     private AiProviderStore aiProviderStore;
+    private RepairSecretStore repairSecretStore;
     private final List<AiMessage> aiChat = new ArrayList<>();
     private final ExecutorService aiExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -207,12 +219,36 @@ public class MainActivity extends Activity {
     private boolean aiRequestInProgress;
     private LinearLayout aiMessagesView;
     private TextView aiStatusView;
+    private TextView aiFab;
+    private Dialog aiPopup;
+    private EditText aiVoiceTarget;
+    private final List<RepairPhoto> repairPhotos = new ArrayList<>();
+    private LinearLayout repairPhotoList;
+
+    private static final class RepairPhoto {
+        final byte[] data;
+
+        RepairPhoto(byte[] data) {
+            this.data = data;
+        }
+    }
+
+    private static final String[] REPAIR_ISSUES = {
+            "Screen / display", "Touch", "Battery", "Charging", "Network / SIM",
+            "Software", "Water damage", "Physical damage"
+    };
+
+    private static final String[] REPAIR_CHECKS = {
+            "Microphone", "Earpiece", "Speaker", "Front camera", "Rear camera",
+            "Charging port", "Touchscreen", "Display", "Buttons", "Wi-Fi"
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         db = new DbHelper(this).getWritableDatabase();
         aiProviderStore = new AiProviderStore(this);
+        repairSecretStore = new RepairSecretStore(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -285,7 +321,44 @@ public class MainActivity extends Activity {
         }
         root.addView(nav, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        setContentView(root);
+        FrameLayout appFrame = new FrameLayout(this);
+        appFrame.addView(root, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        aiFab = new TextView(this);
+        aiFab.setText("\u2728");
+        aiFab.setTextSize(24);
+        aiFab.setTextColor(Color.WHITE);
+        aiFab.setGravity(Gravity.CENTER);
+        aiFab.setElevation(dp(8));
+        aiFab.setBackground(rounded(PRI, 28));
+        aiFab.setContentDescription("Open AI chat; drag to move");
+        FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.BOTTOM | Gravity.END);
+        fabParams.setMargins(0, 0, dp(18), dp(82));
+        appFrame.addView(aiFab, fabParams);
+        aiFab.setOnClickListener(v -> openAiPopup());
+        aiFab.setOnTouchListener((view, event) -> {
+            switch (event.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    view.setTag(new float[]{event.getRawX(), event.getRawY(), view.getX(), view.getY(), 0f});
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float[] start = (float[]) view.getTag();
+                    float dx = event.getRawX() - start[0];
+                    float dy = event.getRawY() - start[1];
+                    start[4] = Math.max(start[4], Math.abs(dx) + Math.abs(dy));
+                    float maxX = Math.max(0, appFrame.getWidth() - view.getWidth());
+                    float maxY = Math.max(0, appFrame.getHeight() - view.getHeight());
+                    view.setX(Math.max(0, Math.min(maxX, start[2] + dx)));
+                    view.setY(Math.max(0, Math.min(maxY, start[3] + dy)));
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    float[] touch = (float[]) view.getTag();
+                    if (touch[4] < dp(12)) view.performClick();
+                    return true;
+                default:
+                    return true;
+            }
+        });
+        setContentView(appFrame);
         loadSettingsHeader();
         showScreen("home");
     }
@@ -995,6 +1068,7 @@ public class MainActivity extends Activity {
         if ("add".equals(repairMode)) return;
         editingRepairId = -1;
         editingRepairStatus = "Pending";
+        repairPhotos.clear();
         repairMode = "add";
         showScreen("repair");
     }
@@ -1002,6 +1076,7 @@ public class MainActivity extends Activity {
     private void openRepairsList() {
         Runnable open = () -> {
             editingRepairId = -1;
+            repairPhotos.clear();
             repairMode = "list";
             showScreen("repair");
         };
@@ -1012,9 +1087,13 @@ public class MainActivity extends Activity {
     private void buildRepairForm() {
         boolean editing = editingRepairId > 0;
         Cursor existing = null;
+        String oldSecretRef = null;
+        String savedIssues = null;
+        String savedChecks = null;
+        JSONObject savedSecrets = null;
         if (editing) {
             existing = db.rawQuery(
-                    "SELECT date,customer,phone,device,imei,issue,partsCost,charge,status FROM repairs WHERE id=?",
+                    "SELECT date,customer,phone,device,imei,issue,partsCost,charge,status,issues,checks,secretRef FROM repairs WHERE id=?",
                     new String[]{String.valueOf(editingRepairId)});
             if (!existing.moveToFirst()) {
                 existing.close();
@@ -1023,6 +1102,24 @@ public class MainActivity extends Activity {
                 toast("Repair job no longer exists");
                 showScreen("repair");
                 return;
+            }
+            oldSecretRef = existing.getString(11);
+            savedIssues = existing.getString(9);
+            savedChecks = existing.getString(10);
+            repairPhotos.clear();
+            Cursor photos = db.rawQuery("SELECT photo FROM repair_photos WHERE repairId=? ORDER BY id",
+                    new String[]{String.valueOf(editingRepairId)});
+            while (photos.moveToNext()) {
+                byte[] data = photos.getBlob(0);
+                if (data != null) repairPhotos.add(new RepairPhoto(data));
+            }
+            photos.close();
+            if (oldSecretRef != null) {
+                try {
+                    savedSecrets = repairSecretStore.load(oldSecretRef);
+                } catch (Exception e) {
+                    toast("Could not read saved repair access details: " + e.getMessage());
+                }
             }
         }
         LinearLayout c = card();
@@ -1035,7 +1132,50 @@ public class MainActivity extends Activity {
         final EditText parts = in("Parts cost", true);
         final EditText charge = in("Service charge", true);
         final EditText date = in("Date", false);
+        final Spinner status = spinner(new String[]{"Pending", "Delivered", "Cancelled"});
+        final Spinner lockType = spinner(new String[]{"None", "PIN code", "Pattern"});
+        final EditText lockValue = in("PIN or pattern sequence (stored encrypted)", false);
+        lockValue.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        lockValue.setSaveEnabled(false);
+        final EditText cloudId = in("iCloud / Apple ID (ID only; never enter a password)", false);
+        cloudId.setSaveEnabled(false);
+        final CheckBox consent = new CheckBox(this);
+        consent.setText("Customer consents to securely storing access details until this job is delivered or cancelled");
+        consent.setTextColor(TXT);
+        consent.setTextSize(13);
         date.setText(today());
+        ArrayList<CheckBox> issueOptions = new ArrayList<>();
+        JSONObject oldIssues = parseJsonObject(savedIssues);
+        LinearLayout issuesBox = new LinearLayout(this);
+        issuesBox.setOrientation(LinearLayout.VERTICAL);
+        for (String option : REPAIR_ISSUES) {
+            CheckBox check = new CheckBox(this);
+            check.setText(option);
+            check.setTextColor(TXT);
+            check.setChecked(oldIssues.optBoolean(option, false));
+            issueOptions.add(check);
+            issuesBox.addView(check);
+        }
+        JSONObject oldChecks = parseJsonObject(savedChecks);
+        ArrayList<Spinner> checkControls = new ArrayList<>();
+        LinearLayout checksBox = new LinearLayout(this);
+        checksBox.setOrientation(LinearLayout.VERTICAL);
+        for (String name : REPAIR_CHECKS) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView label = lbl(name);
+            row.addView(label, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            Spinner test = spinner(new String[]{"Not checked", "Working", "Not working"});
+            String previous = oldChecks.optString(name, "Not checked");
+            if ("Working".equals(previous)) test.setSelection(1);
+            else if ("Not working".equals(previous)) test.setSelection(2);
+            row.addView(test, new LinearLayout.LayoutParams(dp(145), LayoutParams.WRAP_CONTENT));
+            checksBox.addView(row);
+            checkControls.add(test);
+        }
+        repairPhotoList = new LinearLayout(this);
+        repairPhotoList.setOrientation(LinearLayout.VERTICAL);
         if (editing) {
             date.setText(nz(existing.getString(0), today()));
             cust.setText(nz(existing.getString(1), ""));
@@ -1046,18 +1186,50 @@ public class MainActivity extends Activity {
             parts.setText(String.valueOf(existing.getDouble(6)));
             charge.setText(String.valueOf(existing.getDouble(7)));
             editingRepairStatus = nz(existing.getString(8), "Pending");
+            if ("Delivered".equals(editingRepairStatus)) status.setSelection(1);
+            else if ("Cancelled".equals(editingRepairStatus)) status.setSelection(2);
             existing.close();
+        }
+        if (savedSecrets != null) {
+            lockType.setSelection("PIN code".equals(savedSecrets.optString("lockType")) ? 1
+                    : ("Pattern".equals(savedSecrets.optString("lockType")) ? 2 : 0));
+            lockValue.setText(savedSecrets.optString("lockValue", ""));
+            cloudId.setText(savedSecrets.optString("cloudId", ""));
+            consent.setChecked(true);
         }
         c.addView(lbl("Customer")); c.addView(cust);
         c.addView(lbl("Phone")); c.addView(phone);
         c.addView(lbl("Device")); c.addView(device);
         c.addView(lbl("IMEI")); c.addView(imei);
         c.addView(scanBtn(imei));
-        c.addView(lbl("Issue")); c.addView(issue);
+        c.addView(lbl("Common issues (select all that apply)"));
+        c.addView(issuesBox);
+        c.addView(lbl("Issue / additional notes")); c.addView(issue);
+        c.addView(lbl("Device checks"));
+        c.addView(muted("Choose Working, Not working, or Not checked for each component."));
+        c.addView(checksBox);
+        c.addView(lbl("Phone photos (condition / complaint)"));
+        TextView takePhoto = btn("\uD83D\uDCF7 Take Photo", INFO);
+        takePhoto.setOnClickListener(v -> startRepairPhotoCamera());
+        TextView choosePhoto = btn("\uD83D\uDDBC Choose Photo", INFO);
+        choosePhoto.setOnClickListener(v -> chooseRepairPhoto());
+        c.addView(takePhoto);
+        c.addView(choosePhoto);
+        c.addView(repairPhotoList);
+        renderRepairPhotos();
+        c.addView(lbl("Phone lock (optional)"));
+        c.addView(lockType);
+        c.addView(lockValue);
+        c.addView(lbl("Apple / iCloud account"));
+        c.addView(cloudId);
+        c.addView(muted("Ask the customer first. Only the account ID is accepted, never an Apple ID password. Details are encrypted on this device, excluded from backup and AI, and erased when delivered or cancelled."));
+        c.addView(consent);
         c.addView(lbl("Parts Cost")); c.addView(parts);
         c.addView(lbl("Service Charge")); c.addView(charge);
         c.addView(lbl("Date")); c.addView(date);
+        c.addView(lbl("Status")); c.addView(status);
 
+        final String priorSecretRef = oldSecretRef;
         TextView save = btn(editing ? "Save Changes" : "Save Repair", PRI);
         save.setOnClickListener(v -> {
             String dev = device.getText().toString().trim();
@@ -1070,6 +1242,29 @@ public class MainActivity extends Activity {
                 return;
             }
             if (!isValidDate(repairDate)) { toast("Enter date as YYYY-MM-DD"); return; }
+            String selectedStatus = status.getSelectedItem().toString();
+            String selectedLockType = lockType.getSelectedItem().toString();
+            String lockSecret = lockValue.getText().toString().trim();
+            String accountId = cloudId.getText().toString().trim();
+            boolean hasSecret = !lockSecret.isEmpty() || !accountId.isEmpty();
+            if (hasSecret && !consent.isChecked()) {
+                toast("Get customer consent before storing access details");
+                return;
+            }
+            if (!lockSecret.isEmpty() && "None".equals(selectedLockType)) {
+                toast("Choose PIN code or Pattern for the phone lock");
+                return;
+            }
+            String secretRef = "Pending".equals(selectedStatus) && hasSecret && consent.isChecked()
+                    ? (priorSecretRef == null ? UUID.randomUUID().toString() : priorSecretRef) : null;
+            if (priorSecretRef != null && !priorSecretRef.equals(secretRef)) {
+                try {
+                    repairSecretStore.delete(priorSecretRef);
+                } catch (Exception e) {
+                    toast("Could not erase old access details: " + e.getMessage());
+                    return;
+                }
+            }
             ContentValues cv = new ContentValues();
             cv.put("date", repairDate);
             cv.put("customer", cu);
@@ -1077,27 +1272,175 @@ public class MainActivity extends Activity {
             cv.put("device", dev);
             cv.put("imei", imei.getText().toString().trim());
             cv.put("issue", issue.getText().toString().trim());
+            cv.put("issues", buildIssueJson(issueOptions).toString());
+            JSONObject checks = new JSONObject();
+            try {
+                for (int i = 0; i < REPAIR_CHECKS.length; i++) {
+                    checks.put(REPAIR_CHECKS[i], checkControls.get(i).getSelectedItem().toString());
+                }
+            } catch (Exception e) {
+                toast("Could not save device check results");
+                return;
+            }
+            cv.put("checks", checks.toString());
             cv.put("partsCost", partsValue);
             cv.put("charge", chargeValue);
-            cv.put("status", editing ? editingRepairStatus : "Pending");
-            if (editing) {
-                if (db.update("repairs", cv, "id=?", new String[]{String.valueOf(editingRepairId)}) != 1) {
-                    toast("Could not update repair job");
-                    return;
+            cv.put("status", selectedStatus);
+            if (secretRef == null) cv.putNull("secretRef"); else cv.put("secretRef", secretRef);
+            int repairId = editingRepairId;
+            db.beginTransaction();
+            try {
+                if (editing) {
+                    if (db.update("repairs", cv, "id=?", new String[]{String.valueOf(repairId)}) != 1) {
+                        throw new Exception("Could not update repair job");
+                    }
+                } else {
+                    long inserted = db.insert("repairs", null, cv);
+                    if (inserted == -1) throw new Exception("Could not save repair job");
+                    repairId = (int) inserted;
                 }
-                editingRepairId = -1;
-            } else {
-                if (db.insert("repairs", null, cv) == -1) {
-                    toast("Could not save repair job");
-                    return;
+                db.delete("repair_photos", "repairId=?", new String[]{String.valueOf(repairId)});
+                for (RepairPhoto photo : repairPhotos) {
+                    ContentValues photoValues = new ContentValues();
+                    photoValues.put("repairId", repairId);
+                    photoValues.put("photo", photo.data);
+                    if (db.insert("repair_photos", null, photoValues) == -1) {
+                        throw new Exception("Could not save repair photo");
+                    }
+                }
+                db.setTransactionSuccessful();
+            } catch (Exception e) {
+                toast(e.getMessage());
+                return;
+            } finally {
+                db.endTransaction();
+            }
+            String secretWarning = null;
+            if (secretRef != null) {
+                JSONObject secrets = new JSONObject();
+                try {
+                    secrets.put("lockType", lockSecret.isEmpty() ? "" : selectedLockType);
+                    secrets.put("lockValue", lockSecret);
+                    secrets.put("cloudId", accountId);
+                    repairSecretStore.save(secretRef, secrets);
+                } catch (Exception e) {
+                    try {
+                        repairSecretStore.delete(secretRef);
+                        ContentValues clearSecret = new ContentValues();
+                        clearSecret.putNull("secretRef");
+                        if (db.update("repairs", clearSecret, "id=?", new String[]{String.valueOf(repairId)}) != 1) {
+                            throw new Exception("Could not clear the repair reference");
+                        }
+                        secretWarning = "Secure access details could not be stored and were cleared";
+                    } catch (Exception clearError) {
+                        secretWarning = "Secure detail cleanup failed: " + clearError.getMessage();
+                    }
                 }
             }
+            editingRepairId = -1;
+            repairPhotos.clear();
             repairMode = "list";
-            toast("Repair job saved \u2713");
+            toast(secretWarning == null ? "Repair job saved \u2713" : "Repair saved. " + secretWarning);
             showScreen("repair");
         });
         c.addView(save);
         content.addView(c);
+    }
+
+    private Spinner spinner(String[] options) {
+        Spinner spinner = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, options);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        return spinner;
+    }
+
+    private JSONObject parseJsonObject(String value) {
+        if (value == null || value.trim().isEmpty()) return new JSONObject();
+        try {
+            return new JSONObject(value);
+        } catch (Exception e) {
+            toast("Saved repair checklist was invalid and has been reset");
+            return new JSONObject();
+        }
+    }
+
+    private JSONObject buildIssueJson(List<CheckBox> options) {
+        JSONObject selected = new JSONObject();
+        try {
+            for (CheckBox option : options) selected.put(option.getText().toString(), option.isChecked());
+        } catch (Exception e) {
+            toast("Could not read selected repair issues");
+        }
+        return selected;
+    }
+
+    private void startRepairPhotoCamera() {
+        try {
+            File dir = new File(getCacheDir(), "repair_photos");
+            if (!dir.exists() && !dir.mkdirs()) throw new Exception("Cannot create photo directory");
+            repairPhotoCaptureFile = new File(dir, "repair_" + System.currentTimeMillis() + ".jpg");
+            repairPhotoUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", repairPhotoCaptureFile);
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, repairPhotoUri);
+            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, REQ_REPAIR_PHOTO_CAMERA);
+        } catch (Exception e) {
+            deleteRepairPhotoCapture();
+            toast("Camera not available on this device");
+        }
+    }
+
+    private void chooseRepairPhoto() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            startActivityForResult(intent, REQ_REPAIR_PHOTO_PICK);
+        } catch (Exception e) {
+            toast("Photo picker not available on this device");
+        }
+    }
+
+    private void setRepairPhoto(Uri uri) {
+        try {
+            byte[] photo = readStockPhoto(uri);
+            if (photo == null) throw new Exception("Could not load photo");
+            repairPhotos.add(new RepairPhoto(photo));
+            renderRepairPhotos();
+        } catch (Exception e) {
+            toast("Could not load repair photo: " + e.getMessage());
+        }
+    }
+
+    private void renderRepairPhotos() {
+        if (repairPhotoList == null) return;
+        repairPhotoList.removeAllViews();
+        for (int i = 0; i < repairPhotos.size(); i++) {
+            final int index = i;
+            RepairPhoto photo = repairPhotos.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            ImageView image = new ImageView(this);
+            image.setImageBitmap(decodeThumbnail(photo.data));
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            row.addView(image, new LinearLayout.LayoutParams(dp(76), dp(76)));
+            TextView remove = btn("Remove photo", DANGER);
+            remove.setOnClickListener(v -> {
+                repairPhotos.remove(index);
+                renderRepairPhotos();
+            });
+            row.addView(remove);
+            repairPhotoList.addView(row);
+        }
+        if (repairPhotos.isEmpty()) repairPhotoList.addView(muted("No photos attached"));
+    }
+
+    private void deleteRepairPhotoCapture() {
+        if (repairPhotoCaptureFile != null && repairPhotoCaptureFile.exists()) repairPhotoCaptureFile.delete();
+        repairPhotoCaptureFile = null;
+        repairPhotoUri = null;
     }
 
     private void buildRepairsList() {
@@ -1133,23 +1476,31 @@ public class MainActivity extends Activity {
                 showScreen("repair");
             });
             rowWrap.addView(edit, new LinearLayout.LayoutParams(dp(76), LayoutParams.WRAP_CONTENT));
-            TextView tog = new TextView(this);
-            tog.setText("Delivered".equals(st) ? "\u21BA" : "\u2713");
-            tog.setBackground(rounded(Color.parseColor("#e2e8f0"), 8));
-            tog.setPadding(dp(12), dp(6), dp(12), dp(6));
-            tog.setTextSize(16);
-            tog.setOnClickListener(v -> {
-                db.execSQL("UPDATE repairs SET status=? WHERE id=?", new Object[]{"Delivered".equals(st) ? "Pending" : "Delivered", id});
-                showScreen("repair");
-            });
-            rowWrap.addView(tog);
+            if (!"Cancelled".equals(st)) {
+                TextView tog = new TextView(this);
+                tog.setText("Delivered".equals(st) ? "\u21BA" : "\u2713");
+                tog.setBackground(rounded(Color.parseColor("#e2e8f0"), 8));
+                tog.setPadding(dp(12), dp(6), dp(12), dp(6));
+                tog.setTextSize(16);
+                tog.setOnClickListener(v -> {
+                    String next = "Delivered".equals(st) ? "Pending" : "Delivered";
+                    setRepairStatus(id, next);
+                });
+                rowWrap.addView(tog);
+            }
+            if ("Pending".equals(st)) {
+                TextView cancel = btn("Cancel", DANGER);
+                cancel.setOnClickListener(v -> confirm("Cancel this repair and erase its stored access details?", () -> {
+                    setRepairStatus(id, "Cancelled");
+                }));
+                rowWrap.addView(cancel);
+            }
             TextView del = new TextView(this);
             del.setText("\uD83D\uDDD1");
             del.setBackground(rounded(Color.parseColor("#fee2e2"), 8));
             del.setPadding(dp(9), dp(6), dp(9), dp(6));
             del.setOnClickListener(v -> confirm("Delete this repair job?", () -> {
-                db.delete("repairs", "id=?", new String[]{String.valueOf(id)});
-                showScreen("repair");
+                deleteRepair(id);
             }));
             rowWrap.addView(del);
             list.addView(rowWrap);
@@ -1157,6 +1508,69 @@ public class MainActivity extends Activity {
         cur.close();
         if (n == 0) list.addView(muted("No repair jobs yet"));
         content.addView(list);
+    }
+
+    private boolean setRepairStatus(int id, String status) {
+        Cursor cursor = db.rawQuery("SELECT secretRef FROM repairs WHERE id=?",
+                new String[]{String.valueOf(id)});
+        String secretRef = cursor.moveToFirst() ? cursor.getString(0) : null;
+        cursor.close();
+        if ("Delivered".equals(status) || "Cancelled".equals(status)) {
+            if (secretRef != null) {
+                try {
+                    repairSecretStore.delete(secretRef);
+                } catch (Exception e) {
+                    toast("Could not erase repair access details: " + e.getMessage());
+                    return false;
+                }
+            }
+            ContentValues values = new ContentValues();
+            values.putNull("secretRef");
+            values.put("status", status);
+            if (db.update("repairs", values, "id=?", new String[]{String.valueOf(id)}) != 1) {
+                toast("Could not update repair status");
+                return false;
+            }
+        } else {
+            ContentValues values = new ContentValues();
+            values.put("status", status);
+            if (db.update("repairs", values, "id=?", new String[]{String.valueOf(id)}) != 1) {
+                toast("Could not update repair status");
+                return false;
+            }
+        }
+        showScreen("repair");
+        return true;
+    }
+
+    private void deleteRepair(int id) {
+        Cursor cursor = db.rawQuery("SELECT secretRef FROM repairs WHERE id=?",
+                new String[]{String.valueOf(id)});
+        String secretRef = cursor.moveToFirst() ? cursor.getString(0) : null;
+        cursor.close();
+        if (secretRef != null) {
+            try {
+                repairSecretStore.delete(secretRef);
+            } catch (Exception e) {
+                toast("Could not erase repair access details: " + e.getMessage());
+                return;
+            }
+        }
+        boolean deleted = false;
+        db.beginTransaction();
+        try {
+            db.delete("repair_photos", "repairId=?", new String[]{String.valueOf(id)});
+            if (db.delete("repairs", "id=?", new String[]{String.valueOf(id)}) != 1) {
+                throw new Exception("Repair job no longer exists");
+            }
+            db.setTransactionSuccessful();
+            deleted = true;
+        } catch (Exception e) {
+            toast("Could not delete repair job: " + e.getMessage());
+        } finally {
+            db.endTransaction();
+        }
+        if (deleted) showScreen("repair");
     }
 
     // ---------- STOCK ----------
@@ -1447,8 +1861,15 @@ public class MainActivity extends Activity {
         TextView clear = btn("Clear All Data", Color.parseColor("#fee2e2"));
         clear.setTextColor(DANGER);
         clear.setOnClickListener(v -> confirm("Delete ALL data? Cannot be undone.", () -> {
+            try {
+                repairSecretStore.clearAll();
+            } catch (Exception e) {
+                toast("Could not erase repair access details: " + e.getMessage());
+                return;
+            }
             db.execSQL("DELETE FROM sales");
             db.execSQL("DELETE FROM sale_items");
+            db.execSQL("DELETE FROM repair_photos");
             db.execSQL("DELETE FROM repairs");
             db.execSQL("DELETE FROM expenses");
             db.execSQL("DELETE FROM products");
@@ -1459,6 +1880,133 @@ public class MainActivity extends Activity {
         }));
         sc.addView(clear);
         content.addView(sc);
+    }
+
+    // ---------- AI ASSISTANT ----------
+    private void openAiPopup() {
+        final List<AiProvider> providers = loadAiProviders(new LinearLayout(this));
+        Dialog dialog = new Dialog(this);
+        aiPopup = dialog;
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(16), dp(12), dp(16), dp(12));
+        panel.setBackground(rounded(Color.WHITE, 18));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = h("\u2728 FixCare AI");
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = btn("Close", Color.parseColor("#e2e8f0"));
+        close.setTextColor(TXT);
+        titleRow.addView(close);
+        panel.addView(titleRow);
+        close.setOnClickListener(v -> dialog.dismiss());
+        panel.addView(muted("Voice uses your device speech service. AI questions send POS text records to the selected provider after confirmation."));
+
+        final Spinner providerSpinner = new Spinner(this);
+        if (providers.isEmpty()) {
+            panel.addView(muted("Add an AI provider in More → AI Assistant."));
+        } else {
+            String[] labels = new String[providers.size()];
+            int selected = providerSpinnerIndex(providers);
+            for (int i = 0; i < providers.size(); i++) {
+                labels[i] = providers.get(i).name + " • " + providers.get(i).model;
+            }
+            ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            providerSpinner.setAdapter(adapter);
+            providerSpinner.setSelection(selected);
+            providerSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                    aiSelectedProviderId = providers.get(position).id;
+                }
+
+                @Override
+                public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+            });
+            panel.addView(providerSpinner);
+        }
+
+        ScrollView messagesScroll = new ScrollView(this);
+        LinearLayout messages = new LinearLayout(this);
+        messages.setOrientation(LinearLayout.VERTICAL);
+        for (AiMessage message : aiChat) addAiMessageTo(messages, message);
+        if (aiChat.isEmpty()) messages.addView(muted("Ask about sales, stock, repairs, expenses, or the ledger."));
+        messagesScroll.addView(messages);
+        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, dp(230));
+        messageParams.topMargin = dp(8);
+        messageParams.bottomMargin = dp(8);
+        panel.addView(messagesScroll, messageParams);
+        TextView progress = muted(aiRequestInProgress ? "Connecting to provider..." : "");
+        panel.addView(progress);
+
+        EditText prompt = in("Type or speak your question", false);
+        prompt.setSingleLine(false);
+        prompt.setMaxLines(3);
+        prompt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        TextView mic = btn("\uD83C\uDFA4", INFO);
+        TextView send = btn(aiRequestInProgress ? "Sending..." : "Send", PRI);
+        send.setEnabled(!aiRequestInProgress && !providers.isEmpty());
+        actions.addView(mic, new LinearLayout.LayoutParams(dp(64), LayoutParams.WRAP_CONTENT));
+        actions.addView(send, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        panel.addView(prompt);
+        panel.addView(actions);
+        mic.setOnClickListener(v -> startAiVoiceInput(prompt));
+        send.setOnClickListener(v -> {
+            String question = prompt.getText().toString().trim();
+            if (question.isEmpty()) {
+                toast("Enter or speak a question");
+                return;
+            }
+            if (providers.isEmpty()) {
+                toast("Add an AI provider first");
+                return;
+            }
+            AiProvider provider = providers.get(Math.max(0, providerSpinner.getSelectedItemPosition()));
+            confirm("This sends POS text records, including customer details and IMEIs, to "
+                    + provider.name + ". Continue?", () -> {
+                send.setEnabled(false);
+                progress.setText("Connecting to provider...");
+                requestAiQuestion(provider, question, false, () -> {
+                    if (dialog.isShowing()) {
+                        messages.removeAllViews();
+                        for (AiMessage message : aiChat) addAiMessageTo(messages, message);
+                        progress.setText(aiRequestInProgress ? "Connecting to provider..." : "");
+                        send.setEnabled(!aiRequestInProgress);
+                        messagesScroll.post(() -> messagesScroll.fullScroll(View.FOCUS_DOWN));
+                    }
+                });
+            });
+        });
+
+        dialog.setContentView(panel);
+        dialog.setOnDismissListener(ignored -> {
+            if (aiPopup == dialog) aiPopup = null;
+            if (aiVoiceTarget == prompt) aiVoiceTarget = null;
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.92),
+                    LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void startAiVoiceInput(EditText target) {
+        try {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your question");
+            aiVoiceTarget = target;
+            startActivityForResult(intent, REQ_AI_VOICE);
+        } catch (Exception e) {
+            toast("Speech recognition is not available on this device");
+        }
     }
 
     // ---------- AI ASSISTANT ----------
@@ -1563,6 +2111,11 @@ public class MainActivity extends Activity {
     }
 
     private void addAiMessage(AiMessage message) {
+        addAiMessageTo(aiMessagesView, message);
+    }
+
+    private void addAiMessageTo(LinearLayout target, AiMessage message) {
+        if (target == null) return;
         TextView bubble = new TextView(this);
         bubble.setText(("assistant".equals(message.role) ? "AI: " : "You: ") + message.content);
         bubble.setTextSize(14);
@@ -1573,14 +2126,18 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         params.bottomMargin = dp(8);
-        aiMessagesView.addView(bubble, params);
+        target.addView(bubble, params);
     }
 
     private void sendAiQuestion(AiProvider provider, String question) {
+        requestAiQuestion(provider, question, true, null);
+    }
+
+    private void requestAiQuestion(AiProvider provider, String question, boolean refreshScreen, Runnable onFinished) {
         aiChat.add(new AiMessage("user", question));
         List<AiMessage> history = new ArrayList<>(aiChat);
         aiRequestInProgress = true;
-        showScreen("ai");
+        if (refreshScreen) showScreen("ai");
         aiExecutor.execute(() -> {
             try {
                 String context = AiContextBuilder.build(db);
@@ -1588,14 +2145,17 @@ public class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     aiChat.add(new AiMessage("assistant", answer));
                     aiRequestInProgress = false;
-                    showScreen("ai");
+                    if (refreshScreen) showScreen("ai");
+                    if (onFinished != null) onFinished.run();
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     aiRequestInProgress = false;
                     if (aiStatusView != null) aiStatusView.setText("AI request failed: " + e.getMessage());
                     toast("AI request failed");
-                    if (aiMessagesView != null) addAiMessage(new AiMessage("assistant", "Request failed. Check the provider settings and connection, then try again."));
+                    aiChat.add(new AiMessage("assistant", "Request failed. Check the provider settings and connection, then try again."));
+                    if (refreshScreen) showScreen("ai");
+                    if (onFinished != null) onFinished.run();
                 });
             }
         });
@@ -2103,7 +2663,12 @@ public class MainActivity extends Activity {
                 toast("Restore completed, but temporary old database cleanup failed");
             }
             loadSettingsHeader();
-            toast("Restore complete \u2713");
+            try {
+                repairSecretStore.clearAll();
+                toast("Restore complete \u2713. Repair access details are not included in backups.");
+            } catch (Exception e) {
+                toast("Restore complete, but stored repair access details could not be erased: " + e.getMessage());
+            }
             showScreen("more");
         } catch (Exception e) {
             if (db == null) {
@@ -2179,6 +2744,27 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_STOCK_PHOTO_PICK) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 setStockPhoto(data.getData());
+            }
+            return;
+        }
+        if (requestCode == REQ_REPAIR_PHOTO_CAMERA) {
+            if (resultCode == RESULT_OK && repairPhotoUri != null) setRepairPhoto(repairPhotoUri);
+            deleteRepairPhotoCapture();
+            return;
+        }
+        if (requestCode == REQ_REPAIR_PHOTO_PICK) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) setRepairPhoto(data.getData());
+            return;
+        }
+        if (requestCode == REQ_AI_VOICE) {
+            if (resultCode == RESULT_OK && data != null && aiVoiceTarget != null) {
+                ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (results != null && !results.isEmpty()) {
+                    String current = aiVoiceTarget.getText().toString().trim();
+                    String recognized = results.get(0);
+                    aiVoiceTarget.setText(current.isEmpty() ? recognized : current + " " + recognized);
+                    aiVoiceTarget.setSelection(aiVoiceTarget.getText().length());
+                }
             }
             return;
         }

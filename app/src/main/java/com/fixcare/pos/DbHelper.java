@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 
 public class DbHelper extends SQLiteOpenHelper {
     private static final String NAME = "fixcare.db";
-    private static final int VERSION = 4;
+    private static final int VERSION = 5;
 
     public DbHelper(Context c) {
         super(c, NAME, null, VERSION);
@@ -17,7 +17,8 @@ public class DbHelper extends SQLiteOpenHelper {
         d.execSQL("CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, type TEXT, cost REAL DEFAULT 0, price REAL DEFAULT 0, qty INTEGER DEFAULT 0, imei TEXT, addedAt TEXT, photo BLOB)");
         d.execSQL("CREATE TABLE sales(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, customer TEXT, phone TEXT, pay TEXT, total REAL DEFAULT 0, cost REAL DEFAULT 0, profit REAL DEFAULT 0)");
         d.execSQL("CREATE TABLE sale_items(id INTEGER PRIMARY KEY AUTOINCREMENT, saleId INTEGER, name TEXT, imei TEXT, cost REAL DEFAULT 0, price REAL DEFAULT 0, productId INTEGER, quantity INTEGER DEFAULT 1)");
-        d.execSQL("CREATE TABLE repairs(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, customer TEXT, phone TEXT, device TEXT, imei TEXT, issue TEXT, partsCost REAL DEFAULT 0, charge REAL DEFAULT 0, status TEXT)");
+        d.execSQL("CREATE TABLE repairs(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, customer TEXT, phone TEXT, device TEXT, imei TEXT, issue TEXT, partsCost REAL DEFAULT 0, charge REAL DEFAULT 0, status TEXT, issues TEXT, checks TEXT, secretRef TEXT)");
+        d.execSQL("CREATE TABLE repair_photos(id INTEGER PRIMARY KEY AUTOINCREMENT, repairId INTEGER NOT NULL, photo BLOB NOT NULL)");
         d.execSQL("CREATE TABLE expenses(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, desc TEXT, amount REAL DEFAULT 0)");
         d.execSQL("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)");
         d.execSQL("CREATE TABLE ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, name TEXT, phone TEXT, type TEXT, amount REAL DEFAULT 0, note TEXT, settled INTEGER DEFAULT 0)");
@@ -35,6 +36,12 @@ public class DbHelper extends SQLiteOpenHelper {
         if (o < 4) {
             d.execSQL("ALTER TABLE sale_items ADD COLUMN productId INTEGER");
             d.execSQL("ALTER TABLE sale_items ADD COLUMN quantity INTEGER DEFAULT 1");
+        }
+        if (o < 5) {
+            d.execSQL("ALTER TABLE repairs ADD COLUMN issues TEXT");
+            d.execSQL("ALTER TABLE repairs ADD COLUMN checks TEXT");
+            d.execSQL("ALTER TABLE repairs ADD COLUMN secretRef TEXT");
+            d.execSQL("CREATE TABLE repair_photos(id INTEGER PRIMARY KEY AUTOINCREMENT, repairId INTEGER NOT NULL, photo BLOB NOT NULL)");
         }
     }
 }
