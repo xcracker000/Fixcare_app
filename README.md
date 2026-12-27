@@ -6,6 +6,7 @@ Second-hand mobile sales + repair service-ന് വേണ്ടിയുള്�
 
 ## App-ൽ ഉള്ളത്
 - 🛒 Mobile / accessory **sale** (profit സഹിതം)
+- 🧾 Sale, Repair screens-ൽ വേർതിരിച്ച **New** / **List** sections; പഴയ sale അല്ലെങ്കിൽ repair edit ചെയ്ത് വീണ്ടും save ചെയ്യാം.
 - 🔄 Stock-ൽ നിന്ന് sale item തിരഞ്ഞെടുക്കാം — വിൽപ്പന വിജയിച്ചാൽ quantity സ്വയം കുറയും; manual items-ഉം ചേർക്കാം.
 - 🔧 Phone **repair job** (parts cost + service charge, Pending/Delivered toggle)
 - 📦 **Stock** (mobile, accessory, spare part) — delete സഹിതം

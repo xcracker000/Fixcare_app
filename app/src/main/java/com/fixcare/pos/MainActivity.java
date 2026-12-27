@@ -58,6 +58,11 @@ public class MainActivity extends Activity {
     private final List<TextView[]> navViews = new ArrayList<>(); // [icon,label]
     private final String[] navKeys = {"home", "sale", "repair", "stock", "ledger", "more"};
     private String screen = "home";
+    private String saleMode = "list";
+    private int editingSaleId = -1;
+    private String repairMode = "list";
+    private int editingRepairId = -1;
+    private String editingRepairStatus = "Pending";
 
     // theme colors
     private final int PRI = Color.rgb(15, 157, 118);
@@ -84,6 +89,8 @@ public class MainActivity extends Activity {
 
     private static class SaleRow {
         EditText name, imei, cost, price, quantity;
+        Spinner stockItem;
+        List<Integer> productIds;
         int productId = -1;
     }
 
@@ -515,8 +522,16 @@ public class MainActivity extends Activity {
         q1.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout q2 = new LinearLayout(this);
         q2.setOrientation(LinearLayout.HORIZONTAL);
-        q1.addView(quickBtn("\uD83D\uDED2", "New Sale", () -> showScreen("sale")), weightLp());
-        q1.addView(quickBtn("\uD83D\uDD27", "New Repair", () -> showScreen("repair")), weightLp());
+        q1.addView(quickBtn("\uD83D\uDED2", "New Sale", () -> {
+            saleMode = "add";
+            editingSaleId = -1;
+            showScreen("sale");
+        }), weightLp());
+        q1.addView(quickBtn("\uD83D\uDD27", "New Repair", () -> {
+            repairMode = "add";
+            editingRepairId = -1;
+            showScreen("repair");
+        }), weightLp());
         q2.addView(quickBtn("\uD83D\uDCE6", "Add Stock", () -> showScreen("stock")), weightLp());
         q2.addView(quickBtn("\uD83D\uDCB8", "Expense", () -> showScreen("more")), weightLp());
         qc.addView(q1);
@@ -604,14 +619,82 @@ public class MainActivity extends Activity {
 
     // ---------- SALE ----------
     private void buildSale() {
+        addSectionTabs("New Sale", "Sales List", saleMode,
+                this::startNewSale, this::openSalesList);
+        if ("list".equals(saleMode)) {
+            buildSalesList();
+            return;
+        }
+
+        buildSaleForm();
+    }
+
+    private void addSectionTabs(String firstTitle, String secondTitle, String selected,
+                                Runnable firstAction, Runnable secondAction) {
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        TextView first = btn(firstTitle, "add".equals(selected) ? PRI : Color.parseColor("#e2e8f0"));
+        TextView second = btn(secondTitle, "list".equals(selected) ? PRI : Color.parseColor("#e2e8f0"));
+        first.setTextColor("add".equals(selected) ? Color.WHITE : TXT);
+        second.setTextColor("list".equals(selected) ? Color.WHITE : TXT);
+        LinearLayout.LayoutParams firstParams = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        firstParams.rightMargin = dp(6);
+        LinearLayout.LayoutParams secondParams = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        secondParams.leftMargin = dp(6);
+        tabs.addView(first, firstParams);
+        tabs.addView(second, secondParams);
+        first.setOnClickListener(v -> firstAction.run());
+        second.setOnClickListener(v -> secondAction.run());
+        content.addView(tabs);
+    }
+
+    private void startNewSale() {
+        if ("add".equals(saleMode)) return;
+        editingSaleId = -1;
+        saleMode = "add";
+        showScreen("sale");
+    }
+
+    private void openSalesList() {
+        Runnable open = () -> {
+            editingSaleId = -1;
+            saleMode = "list";
+            showScreen("sale");
+        };
+        if ("add".equals(saleMode)) confirm("Discard this sale form and show the sales list?", open);
+        else open.run();
+    }
+
+    private void buildSaleForm() {
+        boolean editing = editingSaleId > 0;
+        Cursor existing = null;
+        if (editing) {
+            existing = db.rawQuery("SELECT customer,phone,date,pay FROM sales WHERE id=?",
+                    new String[]{String.valueOf(editingSaleId)});
+            if (!existing.moveToFirst()) {
+                existing.close();
+                editingSaleId = -1;
+                saleMode = "list";
+                toast("Sale no longer exists");
+                showScreen("sale");
+                return;
+            }
+        }
         LinearLayout c = card();
-        c.addView(h("\uD83D\uDED2 New Sale"));
+        c.addView(h(editing ? "Edit Sale" : "\uD83D\uDED2 New Sale"));
         final EditText cust = in("Customer name", false);
         final EditText phone = in("Phone", false);
         final EditText date = in("Date (yyyy-mm-dd)", false);
         date.setText(today());
         final EditText pay = in("Payment (Cash/UPI/Card)", false);
         pay.setText("Cash");
+        if (editing) {
+            cust.setText(nz(existing.getString(0), ""));
+            phone.setText(nz(existing.getString(1), ""));
+            date.setText(nz(existing.getString(2), today()));
+            pay.setText(nz(existing.getString(3), "Cash"));
+            existing.close();
+        }
         c.addView(lbl("Customer")); c.addView(cust);
         c.addView(lbl("Phone")); c.addView(phone);
         c.addView(lbl("Date")); c.addView(date);
@@ -625,41 +708,91 @@ public class MainActivity extends Activity {
 
         TextView addBtn = btn("+ Add Item", Color.parseColor("#e2e8f0"));
         addBtn.setTextColor(TXT);
-        addBtn.setOnClickListener(v -> addSaleRow());
+        addBtn.setOnClickListener(v -> addSaleRow(-1));
         c.addView(addBtn);
 
-        TextView save = btn("Save Sale", PRI);
+        TextView save = btn(editing ? "Save Changes" : "Save Sale", PRI);
         save.setOnClickListener(v -> saveSale(cust, phone, date, pay));
         c.addView(save);
         content.addView(c);
-        addSaleRow();
 
-        // recent sales
+        if (editing) {
+            Cursor items = db.rawQuery(
+                    "SELECT productId,name,imei,cost,price,quantity FROM sale_items WHERE saleId=? ORDER BY id",
+                    new String[]{String.valueOf(editingSaleId)});
+            while (items.moveToNext()) {
+                int productId = items.isNull(0) ? -1 : items.getInt(0);
+                SaleRow row = addSaleRow(productId);
+                row.name.setText(nz(items.getString(1), ""));
+                row.imei.setText(nz(items.getString(2), ""));
+                row.cost.setText(String.valueOf(items.getDouble(3)));
+                row.price.setText(String.valueOf(items.getDouble(4)));
+                row.quantity.setText(String.valueOf(items.getInt(5)));
+            }
+            items.close();
+        } else {
+            addSaleRow(-1);
+        }
+        if (saleRows.isEmpty()) addSaleRow(-1);
+    }
+
+    private void buildSalesList() {
         LinearLayout list = card();
-        list.addView(h("Recent Sales"));
-        Cursor cur = db.rawQuery("SELECT id,customer,total,pay,date FROM sales ORDER BY id DESC LIMIT 30", null);
+        list.addView(h("Sales List"));
+        Cursor cur = db.rawQuery("SELECT id,customer,total,pay,date FROM sales ORDER BY id DESC", null);
         int n = 0;
         while (cur.moveToNext()) {
             n++;
-            addItem(list, nz(cur.getString(1), "Walk-in") + " \u00b7 " + money(cur.getDouble(2)),
-                    cur.getString(4) + " \u2022 " + cur.getString(3), null, TXT);
+            int id = cur.getInt(0);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout details = new LinearLayout(this);
+            details.setOrientation(LinearLayout.VERTICAL);
+            TextView title = new TextView(this);
+            title.setText(nz(cur.getString(1), "Walk-in") + " \u2022 " + money(cur.getDouble(2)));
+            title.setTextSize(14);
+            title.setTypeface(null, Typeface.BOLD);
+            title.setTextColor(TXT);
+            TextView subtitle = new TextView(this);
+            subtitle.setText(nz(cur.getString(4), "") + " \u2022 " + nz(cur.getString(3), "Cash"));
+            subtitle.setTextSize(12);
+            subtitle.setTextColor(MUT);
+            details.addView(title);
+            details.addView(subtitle);
+            row.addView(details, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            TextView edit = btn("Edit", INFO);
+            edit.setOnClickListener(v -> {
+                editingSaleId = id;
+                saleMode = "add";
+                showScreen("sale");
+            });
+            row.addView(edit, new LinearLayout.LayoutParams(dp(82), LayoutParams.WRAP_CONTENT));
+            list.addView(row);
         }
         cur.close();
         if (n == 0) list.addView(muted("No sales yet"));
         content.addView(list);
     }
 
-    private void addSaleRow() {
+    private SaleRow addSaleRow(int existingProductId) {
         SaleRow r = new SaleRow();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(0, dp(4), 0, dp(8));
 
         List<Integer> productIds = new ArrayList<>();
+        r.productIds = productIds;
         List<String> productLabels = new ArrayList<>();
         productIds.add(-1);
         productLabels.add("Manual item (not linked to stock)");
-        Cursor products = db.rawQuery("SELECT id,name,qty,price FROM products WHERE qty>0 ORDER BY name", null);
+        Cursor products;
+        if (existingProductId > 0) {
+            products = db.rawQuery("SELECT id,name,qty,price FROM products WHERE qty>0 OR id=? ORDER BY name",
+                    new String[]{String.valueOf(existingProductId)});
+        } else {
+            products = db.rawQuery("SELECT id,name,qty,price FROM products WHERE qty>0 ORDER BY name", null);
+        }
         while (products.moveToNext()) {
             productIds.add(products.getInt(0));
             productLabels.add(products.getString(1) + " \u2022 Qty " + products.getInt(2)
@@ -667,6 +800,7 @@ public class MainActivity extends Activity {
         }
         products.close();
         Spinner stockItem = new Spinner(this);
+        r.stockItem = stockItem;
         ArrayAdapter<String> stockAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, productLabels);
         stockAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         stockItem.setAdapter(stockAdapter);
@@ -706,6 +840,10 @@ public class MainActivity extends Activity {
             @Override
             public void onNothingSelected(android.widget.AdapterView<?> parent) { }
         });
+        if (existingProductId > 0) {
+            int selected = productIds.indexOf(existingProductId);
+            if (selected > 0) stockItem.setSelection(selected);
+        }
         amounts.addView(r.cost);
         amounts.addView(r.price);
         amounts.addView(r.quantity);
@@ -731,6 +869,7 @@ public class MainActivity extends Activity {
         row.addView(remove);
         saleBox.addView(row);
         saleRows.add(r);
+        return r;
     }
 
     private void saveSale(EditText cust, EditText phone, EditText date, EditText pay) {
@@ -768,10 +907,37 @@ public class MainActivity extends Activity {
         cv.put("cost", cost);
         cv.put("profit", total - cost);
         String failure = null;
+        int saleBeingEdited = editingSaleId;
         db.beginTransaction();
         try {
-            long saleId = db.insert("sales", null, cv);
-            if (saleId == -1) throw new IllegalStateException("Could not save sale");
+            long saleId;
+            if (saleBeingEdited > 0) {
+                Cursor previousItems = db.rawQuery(
+                        "SELECT productId,quantity FROM sale_items WHERE saleId=?",
+                        new String[]{String.valueOf(saleBeingEdited)});
+                try {
+                    while (previousItems.moveToNext()) {
+                        if (!previousItems.isNull(0)) {
+                            android.database.sqlite.SQLiteStatement restore = db.compileStatement(
+                                    "UPDATE products SET qty=qty+? WHERE id=?");
+                            restore.bindLong(1, previousItems.getInt(1));
+                            restore.bindLong(2, previousItems.getInt(0));
+                            restore.executeUpdateDelete();
+                            restore.close();
+                        }
+                    }
+                } finally {
+                    previousItems.close();
+                }
+                if (db.update("sales", cv, "id=?", new String[]{String.valueOf(saleBeingEdited)}) != 1) {
+                    throw new IllegalStateException("Sale no longer exists");
+                }
+                db.delete("sale_items", "saleId=?", new String[]{String.valueOf(saleBeingEdited)});
+                saleId = saleBeingEdited;
+            } else {
+                saleId = db.insert("sales", null, cv);
+                if (saleId == -1) throw new IllegalStateException("Could not save sale");
+            }
             for (SaleLine item : items) {
                 ContentValues icv = new ContentValues();
                 icv.put("saleId", saleId);
@@ -807,14 +973,60 @@ public class MainActivity extends Activity {
             toast(failure);
             return;
         }
+        editingSaleId = -1;
+        saleMode = "list";
         toast("Sale saved \u2713");
         showScreen("sale");
     }
 
     // ---------- REPAIR ----------
     private void buildRepair() {
+        addSectionTabs("New Repair", "Repair List", repairMode,
+                this::startNewRepair, this::openRepairsList);
+        if ("list".equals(repairMode)) {
+            buildRepairsList();
+            return;
+        }
+
+        buildRepairForm();
+    }
+
+    private void startNewRepair() {
+        if ("add".equals(repairMode)) return;
+        editingRepairId = -1;
+        editingRepairStatus = "Pending";
+        repairMode = "add";
+        showScreen("repair");
+    }
+
+    private void openRepairsList() {
+        Runnable open = () -> {
+            editingRepairId = -1;
+            repairMode = "list";
+            showScreen("repair");
+        };
+        if ("add".equals(repairMode)) confirm("Discard this repair form and show the repair list?", open);
+        else open.run();
+    }
+
+    private void buildRepairForm() {
+        boolean editing = editingRepairId > 0;
+        Cursor existing = null;
+        if (editing) {
+            existing = db.rawQuery(
+                    "SELECT date,customer,phone,device,imei,issue,partsCost,charge,status FROM repairs WHERE id=?",
+                    new String[]{String.valueOf(editingRepairId)});
+            if (!existing.moveToFirst()) {
+                existing.close();
+                editingRepairId = -1;
+                repairMode = "list";
+                toast("Repair job no longer exists");
+                showScreen("repair");
+                return;
+            }
+        }
         LinearLayout c = card();
-        c.addView(h("\uD83D\uDD27 New Repair Job"));
+        c.addView(h(editing ? "Edit Repair Job" : "\uD83D\uDD27 New Repair Job"));
         final EditText cust = in("Customer name", false);
         final EditText phone = in("Phone", false);
         final EditText device = in("Device model", false);
@@ -824,6 +1036,18 @@ public class MainActivity extends Activity {
         final EditText charge = in("Service charge", true);
         final EditText date = in("Date", false);
         date.setText(today());
+        if (editing) {
+            date.setText(nz(existing.getString(0), today()));
+            cust.setText(nz(existing.getString(1), ""));
+            phone.setText(nz(existing.getString(2), ""));
+            device.setText(nz(existing.getString(3), ""));
+            imei.setText(nz(existing.getString(4), ""));
+            issue.setText(nz(existing.getString(5), ""));
+            parts.setText(String.valueOf(existing.getDouble(6)));
+            charge.setText(String.valueOf(existing.getDouble(7)));
+            editingRepairStatus = nz(existing.getString(8), "Pending");
+            existing.close();
+        }
         c.addView(lbl("Customer")); c.addView(cust);
         c.addView(lbl("Phone")); c.addView(phone);
         c.addView(lbl("Device")); c.addView(device);
@@ -834,7 +1058,7 @@ public class MainActivity extends Activity {
         c.addView(lbl("Service Charge")); c.addView(charge);
         c.addView(lbl("Date")); c.addView(date);
 
-        TextView save = btn("Save Repair", PRI);
+        TextView save = btn(editing ? "Save Changes" : "Save Repair", PRI);
         save.setOnClickListener(v -> {
             String dev = device.getText().toString().trim();
             String cu = cust.getText().toString().trim();
@@ -855,40 +1079,60 @@ public class MainActivity extends Activity {
             cv.put("issue", issue.getText().toString().trim());
             cv.put("partsCost", partsValue);
             cv.put("charge", chargeValue);
-            cv.put("status", "Pending");
-            if (db.insert("repairs", null, cv) == -1) {
-                toast("Could not save repair job");
-                return;
+            cv.put("status", editing ? editingRepairStatus : "Pending");
+            if (editing) {
+                if (db.update("repairs", cv, "id=?", new String[]{String.valueOf(editingRepairId)}) != 1) {
+                    toast("Could not update repair job");
+                    return;
+                }
+                editingRepairId = -1;
+            } else {
+                if (db.insert("repairs", null, cv) == -1) {
+                    toast("Could not save repair job");
+                    return;
+                }
             }
+            repairMode = "list";
             toast("Repair job saved \u2713");
             showScreen("repair");
         });
         c.addView(save);
         content.addView(c);
+    }
 
+    private void buildRepairsList() {
         LinearLayout list = card();
-        list.addView(h("Repair Jobs"));
-        Cursor cur = db.rawQuery("SELECT id,device,customer,issue,charge,status FROM repairs ORDER BY id DESC LIMIT 40", null);
+        list.addView(h("Repair List"));
+        Cursor cur = db.rawQuery("SELECT id,date,device,customer,issue,charge,status FROM repairs ORDER BY id DESC", null);
         int n = 0;
         while (cur.moveToNext()) {
             n++;
             final int id = cur.getInt(0);
-            String dev = nz(cur.getString(1), "Device");
-            String st = cur.getString(5);
+            String dev = nz(cur.getString(2), "Device");
+            String st = cur.getString(6);
             LinearLayout rowWrap = new LinearLayout(this);
             rowWrap.setOrientation(LinearLayout.HORIZONTAL);
             rowWrap.setGravity(Gravity.CENTER_VERTICAL);
             LinearLayout tx = new LinearLayout(this);
             tx.setOrientation(LinearLayout.VERTICAL);
             TextView t = new TextView(this);
-            t.setText(dev + " \u00b7 " + money(cur.getDouble(4)));
+            t.setText(dev + " \u00b7 " + money(cur.getDouble(5)));
             t.setTextSize(14); t.setTypeface(null, Typeface.BOLD); t.setTextColor(TXT);
             TextView s = new TextView(this);
-            s.setText(nz(cur.getString(2), "Walk-in") + " \u2022 " + nz(cur.getString(3), "") + " \u2022 " + st);
+            s.setText(nz(cur.getString(3), "Walk-in") + " \u2022 " + nz(cur.getString(4), "")
+                    + " \u2022 " + nz(cur.getString(1), "") + " \u2022 " + st);
             s.setTextSize(12);
             s.setTextColor("Delivered".equals(st) ? GREEN : WARN);
             tx.addView(t); tx.addView(s);
             rowWrap.addView(tx, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            TextView edit = btn("Edit", INFO);
+            edit.setOnClickListener(v -> {
+                editingRepairId = id;
+                editingRepairStatus = nz(st, "Pending");
+                repairMode = "add";
+                showScreen("repair");
+            });
+            rowWrap.addView(edit, new LinearLayout.LayoutParams(dp(76), LayoutParams.WRAP_CONTENT));
             TextView tog = new TextView(this);
             tog.setText("Delivered".equals(st) ? "\u21BA" : "\u2713");
             tog.setBackground(rounded(Color.parseColor("#e2e8f0"), 8));
