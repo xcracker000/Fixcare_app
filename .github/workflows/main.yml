@@ -1,38 +1,83 @@
+
 name: Build FixCare APK
 
 on:
   push:
+    branches:
+      - main
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fixcare-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
+    name: Build FixCare Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+
     steps:
+      # Checkout source
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # Java 17
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
+      # Android SDK
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
 
+      # Accept licenses
       - name: Accept Android licenses
         run: yes | sdkmanager --licenses || true
 
+      # Verify SDK
+      - name: Verify Android SDK
+        run: |
+          java -version
+          sdkmanager --list_installed
+          adb version
+
+      # Gradle
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.2'
 
-      - name: Build debug APK
+      # Build APK
+      - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload APK artifact
+      # Verify APK
+      - name: Verify APK
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK not generated!"
+            exit 1
+          fi
+          ls -lh "$APK"
+
+      # Upload APK
+      - name: Upload FixCare APK
         uses: actions/upload-artifact@v4
         with:
-          name: FixCare-debug-apk
+          name: FixCare-Android-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
