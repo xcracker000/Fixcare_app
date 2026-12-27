@@ -1223,13 +1223,7 @@ public class MainActivity extends Activity {
         providerCard.addView(h("\u2728 AI Business Assistant"));
         providerCard.addView(muted("Questions send all POS text records, including customer details and IMEIs, to the selected provider. Photos are not sent."));
 
-        final List<AiProvider> providers;
-        try {
-            providers = aiProviderStore.getProviders();
-        } catch (Exception e) {
-            providers = new ArrayList<>();
-            providerCard.addView(muted("Could not read saved providers: " + e.getMessage()));
-        }
+        final List<AiProvider> providers = loadAiProviders(providerCard);
 
         if (providers.isEmpty()) {
             providerCard.addView(muted("Add OpenAI or an OpenAI-compatible provider to start."));
@@ -1305,6 +1299,15 @@ public class MainActivity extends Activity {
         });
         chatCard.addView(clearChat);
         content.addView(chatCard);
+    }
+
+    private List<AiProvider> loadAiProviders(LinearLayout providerCard) {
+        try {
+            return aiProviderStore.getProviders();
+        } catch (Exception e) {
+            providerCard.addView(muted("Could not read saved providers: " + e.getMessage()));
+            return new ArrayList<>();
+        }
     }
 
     private int providerSpinnerIndex(List<AiProvider> providers) {
