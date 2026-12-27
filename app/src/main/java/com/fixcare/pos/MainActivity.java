@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -15,6 +17,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup.LayoutParams;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -29,6 +32,7 @@ import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.common.InputImage;
 
 import java.io.File;
+import java.io.ByteArrayOutputStream;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -75,12 +79,102 @@ public class MainActivity extends Activity {
         EditText name, imei, cost, price;
     }
 
+    private void startStockPhotoCamera() {
+        try {
+            File dir = new File(getCacheDir(), "stock_photos");
+            if (!dir.exists() && !dir.mkdirs()) throw new Exception("Cannot create photo directory");
+            stockPhotoCaptureFile = new File(dir, "stock_" + System.currentTimeMillis() + ".jpg");
+            stockPhotoUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", stockPhotoCaptureFile);
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, stockPhotoUri);
+            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, REQ_STOCK_PHOTO_CAMERA);
+        } catch (Exception e) {
+            deleteStockPhotoCapture();
+            toast("Camera not available on this device");
+        }
+    }
+
+    private void chooseStockPhoto() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            startActivityForResult(intent, REQ_STOCK_PHOTO_PICK);
+        } catch (Exception e) {
+            toast("Photo picker not available on this device");
+        }
+    }
+
+    private void setStockPhoto(Uri uri) {
+        try {
+            byte[] photo = readStockPhoto(uri);
+            if (photo == null) {
+                toast("Could not load photo");
+                return;
+            }
+            stockPhoto = photo;
+            if (stockPhotoPreview != null) {
+                stockPhotoPreview.setImageBitmap(BitmapFactory.decodeByteArray(photo, 0, photo.length));
+                stockPhotoPreview.setVisibility(View.VISIBLE);
+            }
+        } catch (Exception e) {
+            toast("Could not load photo");
+        }
+    }
+
+    private byte[] readStockPhoto(Uri uri) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream boundsStream = getContentResolver().openInputStream(uri)) {
+            if (boundsStream == null) throw new Exception("Cannot open photo");
+            BitmapFactory.decodeStream(boundsStream, null, bounds);
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw new Exception("Invalid photo");
+
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = 1;
+        while (bounds.outWidth / options.inSampleSize > 1024 || bounds.outHeight / options.inSampleSize > 1024) {
+            options.inSampleSize *= 2;
+        }
+        Bitmap bitmap;
+        try (InputStream imageStream = getContentResolver().openInputStream(uri)) {
+            if (imageStream == null) throw new Exception("Cannot open photo");
+            bitmap = BitmapFactory.decodeStream(imageStream, null, options);
+        }
+        if (bitmap == null) throw new Exception("Invalid photo");
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output);
+        bitmap.recycle();
+        return output.toByteArray();
+    }
+
+    private Bitmap decodeThumbnail(byte[] photo) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = 8;
+        return BitmapFactory.decodeByteArray(photo, 0, photo.length, options);
+    }
+
+    private void deleteStockPhotoCapture() {
+        if (stockPhotoCaptureFile != null && stockPhotoCaptureFile.exists()) {
+            stockPhotoCaptureFile.delete();
+        }
+        stockPhotoCaptureFile = null;
+        stockPhotoUri = null;
+    }
+
     // backup / scan request state
     private static final int REQ_BACKUP_OUT = 11;
     private static final int REQ_BACKUP_IN = 12;
     private static final int REQ_SCAN = 13;
+    private static final int REQ_STOCK_PHOTO_CAMERA = 14;
+    private static final int REQ_STOCK_PHOTO_PICK = 15;
     private Uri scanPhotoUri;
     private EditText scanTarget;
+    private Uri stockPhotoUri;
+    private File stockPhotoCaptureFile;
+    private byte[] stockPhoto;
+    private ImageView stockPhotoPreview;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -663,6 +757,30 @@ public class MainActivity extends Activity {
         c.addView(lbl("Quantity")); c.addView(qty);
         c.addView(lbl("IMEI")); c.addView(imei);
         c.addView(scanBtn(imei));
+        c.addView(lbl("Phone Photo"));
+        LinearLayout photoActions = new LinearLayout(this);
+        photoActions.setOrientation(LinearLayout.HORIZONTAL);
+        TextView takePhoto = btn("\uD83D\uDCF7 Take Photo", INFO);
+        TextView choosePhoto = btn("\uD83D\uDDBC Choose Photo", INFO);
+        LinearLayout.LayoutParams photoActionParams = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        photoActionParams.rightMargin = dp(6);
+        photoActions.addView(takePhoto, photoActionParams);
+        LinearLayout.LayoutParams chooseParams = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        chooseParams.leftMargin = dp(6);
+        photoActions.addView(choosePhoto, chooseParams);
+        c.addView(photoActions);
+        stockPhotoPreview = new ImageView(this);
+        stockPhotoPreview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        stockPhotoPreview.setBackground(rounded(LINE, 8));
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(dp(104), dp(104));
+        previewParams.topMargin = dp(8);
+        if (stockPhoto != null) {
+            stockPhotoPreview.setImageBitmap(BitmapFactory.decodeByteArray(stockPhoto, 0, stockPhoto.length));
+        }
+        c.addView(stockPhotoPreview, previewParams);
+        stockPhotoPreview.setVisibility(stockPhoto == null ? View.GONE : View.VISIBLE);
+        takePhoto.setOnClickListener(v -> startStockPhotoCamera());
+        choosePhoto.setOnClickListener(v -> chooseStockPhoto());
         TextView save = btn("Add to Stock", PRI);
         save.setOnClickListener(v -> {
             String nm = name.getText().toString().trim();
@@ -675,7 +793,13 @@ public class MainActivity extends Activity {
             try { cv.put("qty", (int) pd(qty)); } catch (Exception e) { cv.put("qty", 1); }
             cv.put("imei", imei.getText().toString().trim());
             cv.put("addedAt", today());
-            db.insert("products", null, cv);
+            if (stockPhoto != null) cv.put("photo", stockPhoto);
+            if (db.insert("products", null, cv) == -1) {
+                toast("Could not add stock item");
+                return;
+            }
+            stockPhoto = null;
+            stockPhotoPreview = null;
             toast("Stock added \u2713");
             showScreen("stock");
         });
@@ -685,7 +809,7 @@ public class MainActivity extends Activity {
         LinearLayout list = card();
         double invVal = sum("SELECT IFNULL(SUM(cost*qty),0) FROM products");
         list.addView(h("Stock  (" + money(invVal) + ")"));
-        Cursor cur = db.rawQuery("SELECT id,name,cost,price,qty FROM products ORDER BY id DESC", null);
+        Cursor cur = db.rawQuery("SELECT id,name,cost,price,qty,photo FROM products ORDER BY id DESC", null);
         int n = 0;
         while (cur.moveToNext()) {
             n++;
@@ -702,6 +826,16 @@ public class MainActivity extends Activity {
             s.setText(money(cur.getDouble(2)) + " \u2192 " + money(cur.getDouble(3)) + " \u2022 Qty " + cur.getInt(4));
             s.setTextSize(12); s.setTextColor(MUT);
             tx.addView(t); tx.addView(s);
+            byte[] photo = cur.getBlob(5);
+            if (photo != null && photo.length > 0) {
+                ImageView thumbnail = new ImageView(this);
+                thumbnail.setImageBitmap(decodeThumbnail(photo));
+                thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumbnail.setBackground(rounded(LINE, 8));
+                LinearLayout.LayoutParams thumbnailParams = new LinearLayout.LayoutParams(dp(52), dp(52));
+                thumbnailParams.rightMargin = dp(10);
+                rowWrap.addView(thumbnail, 0, thumbnailParams);
+            }
             rowWrap.addView(tx, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
             TextView del = new TextView(this);
             del.setText("\uD83D\uDDD1");
@@ -1232,6 +1366,19 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_SCAN) {
             if (resultCode == RESULT_OK) handleScanResult();
+            return;
+        }
+        if (requestCode == REQ_STOCK_PHOTO_CAMERA) {
+            if (resultCode == RESULT_OK && stockPhotoUri != null) {
+                setStockPhoto(stockPhotoUri);
+            }
+            deleteStockPhotoCapture();
+            return;
+        }
+        if (requestCode == REQ_STOCK_PHOTO_PICK) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                setStockPhoto(data.getData());
+            }
             return;
         }
         if (requestCode == REQ_BACKUP_OUT) {

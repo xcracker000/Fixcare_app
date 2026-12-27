@@ -15,6 +15,7 @@ Second-hand mobile sales + repair service-ന് വേണ്ടിയുള്�
 - 🗑 Clear all data
 - 💾 **Backup / Restore** — ഫോൺ മാറ്റുമ്പോൾ ഡാറ്റ കൈമാറാൻ
 - 📷 **Scan** — barcode / IMEI ക്യാമറ കൊണ്ട് scan ചെയ്ത് ഫീൽഡിലേക്ക് ചേർക്കാം (Google ML Kit)
+- 📱 **Stock phone photos** — പുതിയ stock item ചേർക്കുമ്പോൾ camera-യിൽ നിന്ന് ഫോട്ടോ എടുക്കുകയോ gallery-യിൽ നിന്ന് തിരഞ്ഞെടുക്കുകയോ ചെയ്യാം; stock list-ൽ preview കാണിക്കും, backup-ലും ഉൾപ്പെടും.
 - ഡാറ്റ ഫോണിൽ തന്നെ (SQLite, offline)
 
 ---
@@ -74,6 +75,7 @@ Android Studio → Open → ഈ ഫോൾഡർ → **Build → Build APK(s)**.
 - **Sale / Stock / Repair** ഫോമിൽ IMEI ഫീൽഡിനു താഴെ **📷 Scan Barcode / IMEI** ബട്ടൺ ഉണ്ട്.
 - അമർത്തിയാൽ ക്യാമറ തുറക്കും → ബാർകോഡ് / QR / IMEI സ്റ്റിക്കർ ഫോട്ടോ എടുക്കുക.
 - സ്വയം scan ചെയ്ത് ഫീൽഡിൽ നിറയും. ഇന്റർനെറ്റ് വേണ്ട (on-device).
+- **Stock → Add Stock Item**-ൽ **Take Photo** അല്ലെങ്കിൽ **Choose Photo** ഉപയോഗിച്ച് ഫോണിന്റെ ഫോട്ടോ ചേർക്കാം. ഫോട്ടോ stock item-നൊപ്പം സൂക്ഷിക്കും; stock list-ൽ thumbnail-ഉം backup-ൽ അതിന്റെ ഡാറ്റയും ഉൾപ്പെടും.
 - **More → Google Lens** ബട്ടൺ ഉപയോഗിച്ച് പ്രത്യേകം Lens ആപ്പും തുറക്കാം.
 
 ## ശ്രദ്ധിക്കുക
