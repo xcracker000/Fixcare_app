@@ -34,12 +34,12 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.FrameLayout;
-import android.widget.TextToSpeech;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.Uri;
 import android.provider.MediaStore;
 import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
 import android.graphics.pdf.PdfDocument;
 import androidx.core.content.FileProvider;
 import com.google.mlkit.vision.barcode.BarcodeScanner;
@@ -2143,9 +2143,15 @@ public class MainActivity extends Activity {
         if (!nz(repair.getString(8), "").isEmpty()) lines.add("Expected completion: " + repair.getString(8));
         if (!nz(repair.getString(9), "").isEmpty()) lines.add("Warranty until: " + repair.getString(9));
         JSONObject issues = parseJsonObject(repair.getString(10));
-        for (String key : issues.keySet()) if (issues.optBoolean(key)) lines.add("Issue: " + key);
+        java.util.Iterator<String> issueKeys = issues.keys();
+        while (issueKeys.hasNext()) {
+            String key = issueKeys.next();
+            if (issues.optBoolean(key)) lines.add("Issue: " + key);
+        }
         JSONObject checks = parseJsonObject(repair.getString(11));
-        for (String key : checks.keySet()) {
+        java.util.Iterator<String> checkKeys = checks.keys();
+        while (checkKeys.hasNext()) {
+            String key = checkKeys.next();
             String result = checks.optString(key, "Not checked");
             if (!"Not checked".equals(result)) lines.add(key + ": " + result);
         }
